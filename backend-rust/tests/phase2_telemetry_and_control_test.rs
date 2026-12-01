@@ -164,13 +164,14 @@ async fn test_telemetry_snapshot_and_anti_bsod_pin_guards() {
     assert!(!snap_json["snapshot"]["processes"].as_array().unwrap().is_empty());
     assert!(!snap_json["history"].as_array().unwrap().is_empty());
 
-    // 3. Terminate PID 4 WITHOUT Action PIN -> 403 PIN_REQUIRED
+    // 3. Terminate protected core PID WITHOUT Action PIN -> 403 PIN_REQUIRED
+    let protected_pid: u32 = if cfg!(windows) { 4 } else { 1 };
     let no_pin_resp = app
         .clone()
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri("/api/v1/processes/4/terminate")
+                .uri(format!("/api/v1/processes/{protected_pid}/terminate"))
                 .header(header::AUTHORIZATION, format!("Bearer {access_token}"))
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(json!({ "tree": false }).to_string()))
@@ -223,7 +224,7 @@ async fn test_telemetry_snapshot_and_anti_bsod_pin_guards() {
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri("/api/v1/processes/4/terminate")
+                .uri(format!("/api/v1/processes/{protected_pid}/terminate"))
                 .header(header::AUTHORIZATION, format!("Bearer {access_token}"))
                 .header("x-action-token", &action_token)
                 .header(header::CONTENT_TYPE, "application/json")

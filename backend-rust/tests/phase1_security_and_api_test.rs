@@ -11,7 +11,10 @@ use sentinel_taskmgr::application::ports::crypto_port::CryptoPort;
 use sentinel_taskmgr::application::ports::jwt_port::JwtPort;
 use sentinel_taskmgr::config::{AppConfig, CookieSecureMode};
 use sentinel_taskmgr::domain::entities::auth::TokenKind;
-use sentinel_taskmgr::domain::policies::hard_whitelist::is_hard_protected_process;
+use sentinel_taskmgr::domain::entities::system::OsFamily;
+use sentinel_taskmgr::domain::policies::hard_whitelist::{
+    is_hard_protected_process, is_hard_protected_process_for_os,
+};
 use sentinel_taskmgr::domain::repositories::{
     AuditRepository, AuthRepository, PcProfileRepository, WatchdogRepository,
 };
@@ -90,15 +93,45 @@ fn test_ed25519_jwt_issuance_and_tamper_rejection() {
 fn test_hard_locked_system_process_whitelist() {
     let self_pid = 4242;
 
-    assert!(is_hard_protected_process("System", 4, self_pid));
-    assert!(is_hard_protected_process("System Idle Process", 0, self_pid));
-    assert!(is_hard_protected_process("CSRSS.EXE", 512, self_pid));
-    assert!(is_hard_protected_process("C:\\Windows\\System32\\lsass.exe", 780, self_pid));
-    assert!(is_hard_protected_process("dwm.exe", 1100, self_pid));
-    assert!(is_hard_protected_process("custom-helper.exe", self_pid, self_pid));
+    // Cross-OS explicit Windows whitelist verification
+    assert!(is_hard_protected_process_for_os(OsFamily::Windows, "System", 4, self_pid));
+    assert!(is_hard_protected_process_for_os(
+        OsFamily::Windows,
+        "System Idle Process",
+        0,
+        self_pid
+    ));
+    assert!(is_hard_protected_process_for_os(OsFamily::Windows, "CSRSS.EXE", 512, self_pid));
+    assert!(is_hard_protected_process_for_os(
+        OsFamily::Windows,
+        "C:\\Windows\\System32\\lsass.exe",
+        780,
+        self_pid
+    ));
+    assert!(is_hard_protected_process_for_os(OsFamily::Windows, "dwm.exe", 1100, self_pid));
+    assert!(!is_hard_protected_process_for_os(OsFamily::Windows, "notepad.exe", 9912, self_pid));
 
-    assert!(!is_hard_protected_process("notepad.exe", 9912, self_pid));
-    assert!(!is_hard_protected_process("chrome.exe", 14500, self_pid));
+    // Host-OS native wrapper checks
+    #[cfg(windows)]
+    {
+        assert!(is_hard_protected_process("System", 4, self_pid));
+        assert!(!is_hard_protected_process("chrome.exe", 14500, self_pid));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        assert!(is_hard_protected_process("systemd", 1, self_pid));
+        assert!(is_hard_protected_process("sshd", 880, self_pid));
+        assert!(!is_hard_protected_process("nginx", 14500, self_pid));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        assert!(is_hard_protected_process("launchd", 1, self_pid));
+        assert!(is_hard_protected_process("WindowServer", 210, self_pid));
+        assert!(!is_hard_protected_process("node", 14500, self_pid));
+    }
+
+    // Self-protection applies across all operating systems
+    assert!(is_hard_protected_process("custom-helper", self_pid, self_pid));
 }
 
 async fn setup_test_router() -> axum::Router {

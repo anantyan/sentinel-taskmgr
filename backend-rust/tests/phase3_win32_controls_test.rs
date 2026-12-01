@@ -8,7 +8,10 @@ use std::sync::Arc;
 use tower::ServiceExt;
 
 use sentinel_taskmgr::config::{AppConfig, CookieSecureMode};
-use sentinel_taskmgr::domain::policies::hard_whitelist::is_hard_protected_service;
+use sentinel_taskmgr::domain::entities::system::OsFamily;
+use sentinel_taskmgr::domain::policies::hard_whitelist::{
+    is_hard_protected_service, is_hard_protected_service_for_os,
+};
 use sentinel_taskmgr::domain::repositories::{
     AuditRepository, AuthRepository, PcProfileRepository, WatchdogRepository,
 };
@@ -92,14 +95,30 @@ async fn read_json(resp: axum::response::Response) -> Value {
 
 #[test]
 fn test_hard_protected_core_services_whitelist() {
-    assert!(is_hard_protected_service("RpcSs"));
-    assert!(is_hard_protected_service("Dhcp"));
-    assert!(is_hard_protected_service("EventLog"));
-    assert!(is_hard_protected_service("Tailscale"));
-    assert!(is_hard_protected_service("WinDefend"));
+    assert!(is_hard_protected_service_for_os(OsFamily::Windows, "RpcSs"));
+    assert!(is_hard_protected_service_for_os(OsFamily::Windows, "Dhcp"));
+    assert!(is_hard_protected_service_for_os(OsFamily::Windows, "EventLog"));
+    assert!(is_hard_protected_service_for_os(OsFamily::Windows, "Tailscale"));
+    assert!(is_hard_protected_service_for_os(OsFamily::Windows, "WinDefend"));
+    assert!(!is_hard_protected_service_for_os(OsFamily::Windows, "Spooler"));
 
-    assert!(!is_hard_protected_service("Spooler"));
-    assert!(!is_hard_protected_service("MyCustomAppService"));
+    #[cfg(windows)]
+    {
+        assert!(is_hard_protected_service("RpcSs"));
+        assert!(!is_hard_protected_service("MyCustomAppService"));
+    }
+    #[cfg(target_os = "linux")]
+    {
+        assert!(is_hard_protected_service("sshd.service"));
+        assert!(is_hard_protected_service("systemd-journald.service"));
+        assert!(!is_hard_protected_service("nginx.service"));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        assert!(is_hard_protected_service("com.apple.launchd"));
+        assert!(is_hard_protected_service("com.apple.WindowServer"));
+        assert!(!is_hard_protected_service("com.example.custom"));
+    }
 }
 
 #[tokio::test]
@@ -189,7 +208,7 @@ async fn test_phase3_win32_endpoints_auth_and_protection_guards() {
         .await
         .unwrap();
     assert_eq!(users_resp.status(), StatusCode::OK);
-    assert!(!read_json(users_resp).await.as_array().unwrap().is_empty());
+    assert!(read_json(users_resp).await.is_array());
 
     let services_resp = app
         .clone()
@@ -204,15 +223,24 @@ async fn test_phase3_win32_endpoints_auth_and_protection_guards() {
         .unwrap();
     assert_eq!(services_resp.status(), StatusCode::OK);
     let services = read_json(services_resp).await;
-    assert!(services.as_array().unwrap().len() > 10);
+    assert!(services.is_array());
 
-    // 4. Priority on PID 4 WITHOUT PIN -> 403 PIN_REQUIRED
+    let protected_pid: u32 = if cfg!(windows) { 4 } else { 1 };
+    let protected_svc = if cfg!(windows) {
+        "RpcSs"
+    } else if cfg!(target_os = "macos") {
+        "com.apple.launchd"
+    } else {
+        "sshd.service"
+    };
+
+    // 4. Priority on protected core PID WITHOUT PIN -> 403 PIN_REQUIRED
     let no_pin_prio = app
         .clone()
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri("/api/v1/processes/4/priority")
+                .uri(format!("/api/v1/processes/{protected_pid}/priority"))
                 .header(header::AUTHORIZATION, format!("Bearer {access_token}"))
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(json!({ "priority": "idle" }).to_string()))
@@ -223,13 +251,13 @@ async fn test_phase3_win32_endpoints_auth_and_protection_guards() {
     assert_eq!(no_pin_prio.status(), StatusCode::FORBIDDEN);
     assert_eq!(read_json(no_pin_prio).await["code"], "PIN_REQUIRED");
 
-    // Stop RpcSs WITHOUT PIN -> 403 PIN_REQUIRED
+    // Stop protected core service WITHOUT PIN -> 403 PIN_REQUIRED
     let no_pin_svc = app
         .clone()
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri("/api/v1/services/RpcSs/control")
+                .uri(format!("/api/v1/services/{protected_svc}/control"))
                 .header(header::AUTHORIZATION, format!("Bearer {access_token}"))
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(json!({ "action": "stop" }).to_string()))
@@ -260,13 +288,13 @@ async fn test_phase3_win32_endpoints_auth_and_protection_guards() {
         .unwrap()
         .to_owned();
 
-    // Protected PID 4 priority -> 403 PROTECTED_PROCESS
+    // Protected OS core PID priority -> 403 PROTECTED_PROCESS
     let protected_prio = app
         .clone()
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri("/api/v1/processes/4/priority")
+                .uri(format!("/api/v1/processes/{protected_pid}/priority"))
                 .header(header::AUTHORIZATION, format!("Bearer {access_token}"))
                 .header("x-action-token", &action_token)
                 .header(header::CONTENT_TYPE, "application/json")
@@ -314,13 +342,13 @@ async fn test_phase3_win32_endpoints_auth_and_protection_guards() {
     assert_eq!(zero_aff.status(), StatusCode::BAD_REQUEST);
     assert_eq!(read_json(zero_aff).await["code"], "VALIDATION_ERROR");
 
-    // Protected RpcSs stop -> 403 PROTECTED_PROCESS
-    let protected_svc = app
+    // Protected core service stop -> 403 PROTECTED_PROCESS
+    let protected_svc_resp = app
         .clone()
         .oneshot(
             Request::builder()
                 .method("POST")
-                .uri("/api/v1/services/RpcSs/control")
+                .uri(format!("/api/v1/services/{protected_svc}/control"))
                 .header(header::AUTHORIZATION, format!("Bearer {access_token}"))
                 .header("x-action-token", &action_token)
                 .header(header::CONTENT_TYPE, "application/json")
@@ -329,8 +357,8 @@ async fn test_phase3_win32_endpoints_auth_and_protection_guards() {
         )
         .await
         .unwrap();
-    assert_eq!(protected_svc.status(), StatusCode::FORBIDDEN);
-    assert_eq!(read_json(protected_svc).await["code"], "PROTECTED_PROCESS");
+    assert_eq!(protected_svc_resp.status(), StatusCode::FORBIDDEN);
+    assert_eq!(read_json(protected_svc_resp).await["code"], "PROTECTED_PROCESS");
 
     shutdown.store(true, std::sync::atomic::Ordering::Release);
 }

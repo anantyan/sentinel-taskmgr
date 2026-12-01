@@ -398,7 +398,8 @@ async fn test_phase4_watchdog_whitelist_panic_and_audit_flow() {
     assert!(wl_json["hard_locked"].as_array().unwrap().len() >= 10);
     assert_eq!(wl_json["custom"][0]["process_name"], "Code.exe");
 
-    // Panic targeting protected PID 4 -> skipped_protected includes 4!
+    // Panic targeting protected OS core PID -> skipped_protected includes it!
+    let protected_pid: u32 = if cfg!(windows) { 4 } else { 1 };
     let panic_prot = app
         .clone()
         .oneshot(
@@ -409,7 +410,7 @@ async fn test_phase4_watchdog_whitelist_panic_and_audit_flow() {
                 .header("x-action-token", &action_token)
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(
-                    json!({ "mode": "kill_top", "target_pids": [4] }).to_string(),
+                    json!({ "mode": "kill_top", "target_pids": [protected_pid] }).to_string(),
                 ))
                 .unwrap(),
         )
@@ -417,7 +418,7 @@ async fn test_phase4_watchdog_whitelist_panic_and_audit_flow() {
         .unwrap();
     assert_eq!(panic_prot.status(), StatusCode::OK);
     let panic_prot_json = read_json(panic_prot).await;
-    assert_eq!(panic_prot_json["skipped_protected"][0], 4);
+    assert_eq!(panic_prot_json["skipped_protected"][0], protected_pid);
 
     // Audit & Spike events endpoints
     let audit_resp = app
