@@ -1,0 +1,69 @@
+@import "tailwindcss";
+@import "@fontsource-variable/plus-jakarta-sans";
+@import "@fontsource-variable/geist-mono";
+
+:root,
+html.dark {
+  --win-bg: #202020;
+  --win-surface: #272727;
+  --win-surface-elevated: #323232;
+  --win-surface-subtle: #2b2b2b;
+  --win-border: #383838;
+  --win-accent: #60cdff;
+  --win-accent-hover: #4cc2ff;
+  --win-accent-fg: #0a141c;
+  --win-text-primary: #ffffff;
+  --win-text-secondary: #a6a6a6;
+  --win-success: #6ccb5f;
+  --win-warning: #fce100;
+  --win-danger: #ff99a4;
+  --win-danger-bg: rgba(196, 43, 28, 0.22);
+  color-scheme: dark;
+}
+
+html.light {
+  --win-bg: #f3f3f3;
+  --win-surface: #ffffff;
+  --win-surface-elevated: #ebebeb;
+  --win-surface-subtle: #f5f5f5;
+  --win-border: #dadada;
+  --win-accent: #0067c0;
+  --win-accent-hover: #005a9e;
+  --win-accent-fg: #ffffff;
+  --win-text-primary: #1a1a1a;
+  --win-text-secondary: #5a5a5a;
+  --win-success: #0f7b0f;
+  --win-warning: #9d5d00;
+  --win-danger: #c42b1c;
+  --win-danger-bg: rgba(196, 43, 28, 0.12);
+  color-scheme: light;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  background-color: var(--win-bg);
+  color: var(--win-text-primary);
+  font-family: "Plus Jakarta Sans Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  min-height: 100dvh;
+}
+
+dialog {
+  margin: 0;
+}
+
+.font-mono-num {
+  font-family: "Geist Mono Variable", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--win-border) transparent;
+}

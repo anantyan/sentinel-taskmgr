@@ -1,0 +1,67 @@
+name: CI — Unit & Integration Tests
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  frontend-unit-tests:
+    name: Frontend Unit Tests (Node 22 + Vitest + Biome)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend-web/package-lock.json
+
+      - name: Install Dependencies, Lint, Typecheck & Run Unit Tests
+        working-directory: frontend-web
+        run: |
+          npm ci
+          npm run typecheck
+          npm run check
+          npm run test
+
+  backend-unit-and-integration-tests:
+    name: Backend Unit & Integration Tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install OpenSSL Dev Headers (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libssl-dev
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust Build & Test Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: backend-rust -> target
+
+      - name: Cargo Check All Targets & Run Unit + Integration Tests
+        working-directory: backend-rust
+        run: |
+          cargo check --all-targets
+          cargo test

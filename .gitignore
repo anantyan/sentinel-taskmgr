@@ -1,0 +1,29 @@
+# Build artifacts & dependencies
+target/
+**/target/
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+backend-rust/static-web/
+coverage/
+
+# Local runtime state & secrets
+backend-rust/data/
+data-smoke/
+data-e2e/
+playwright-report/
+test-results/
+*.db
+*.db-wal
+*.db-shm
+keys.json
+.env
+.env.local
+.env.*
+!.env.example
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
