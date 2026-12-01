@@ -105,6 +105,7 @@ const LINUX_PROTECTED_SERVICES: &[&str] = &[
 
 /// Immutable macOS launchd critical daemon whitelist.
 const MACOS_PROTECTED_SERVICES: &[&str] = &[
+    "com.apple.launchd",
     "com.apple.windowserver",
     "com.apple.loginwindow",
     "com.apple.opendirectoryd",

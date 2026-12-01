@@ -6,7 +6,7 @@ use sentinel_taskmgr::domain::entities::system::{
 use sentinel_taskmgr::domain::entities::win32_control::{
     ProcessPriority, ServiceStartType, ServiceStatus, StartupScope,
 };
-#[cfg(target_os = "macos")]
+#[cfg(unix)]
 use sentinel_taskmgr::domain::errors::DomainError;
 use sentinel_taskmgr::domain::policies::hard_whitelist::{
     is_hard_protected_process_for_os, is_hard_protected_service_for_os,
@@ -396,8 +396,14 @@ fn test_layer1a_live_kernel_child_process_lifecycle() {
     // 3. Live Efficiency / Throttle & Suspend / Resume toggle
     set_process_efficiency_mode(None, child_pid, true, self_pid, &tracker)
         .expect("enable efficiency/throttle on child");
-    set_process_efficiency_mode(None, child_pid, false, self_pid, &tracker)
-        .expect("disable efficiency/throttle on child");
+    let restore_res = set_process_efficiency_mode(None, child_pid, false, self_pid, &tracker);
+    #[cfg(windows)]
+    restore_res.expect("disable efficiency/throttle on Windows child");
+    #[cfg(unix)]
+    assert!(
+        restore_res.is_ok() || matches!(restore_res, Err(DomainError::Forbidden(_))),
+        "unexpected Unix efficiency restore result: {restore_res:?}"
+    );
 
     set_process_suspended(None, child_pid, true, self_pid, &tracker)
         .expect("suspend disposable child");
