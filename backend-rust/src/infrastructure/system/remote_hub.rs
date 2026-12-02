@@ -16,12 +16,12 @@ use crate::domain::entities::system::HostOverview;
 use crate::domain::entities::telemetry::{
     PerfHistoryPoint, TelemetryFrame, TelemetrySnapshotPayload, TerminateProcessRequest,
 };
+use crate::domain::entities::watchdog::{
+    PanicReliefActionItem, PanicReliefMode, PanicReliefRequest, PanicReliefResult,
+};
 use crate::domain::entities::win32_control::{
     ServiceControlRequest, SetAffinityRequest, SetEfficiencyRequest, SetPriorityRequest,
     SuspendResumeRequest, ToggleStartupRequest,
-};
-use crate::domain::entities::watchdog::{
-    PanicReliefActionItem, PanicReliefMode, PanicReliefRequest, PanicReliefResult,
 };
 use crate::domain::errors::DomainError;
 use crate::domain::policies::hard_whitelist::is_hard_protected_process;
@@ -220,7 +220,10 @@ impl RemoteNodeHub {
         Some(TelemetrySnapshotPayload { snapshot, history })
     }
 
-    pub fn subscribe_reverse(&self, pc_id: &str) -> Option<broadcast::Receiver<Arc<TelemetryFrame>>> {
+    pub fn subscribe_reverse(
+        &self,
+        pc_id: &str,
+    ) -> Option<broadcast::Receiver<Arc<TelemetryFrame>>> {
         let nodes = self.reverse_nodes.read().ok()?;
         nodes.get(pc_id).map(|n| n.tx.subscribe())
     }
@@ -266,7 +269,9 @@ impl RemoteNodeHub {
         match tokio::time::timeout(Duration::from_secs(7), rx).await {
             Ok(Ok(Ok(val))) => Ok(val),
             Ok(Ok(Err(msg))) => Err(DomainError::Validation(msg)),
-            Ok(Err(_)) => Err(DomainError::Internal("Reverse agent dropped response".into())),
+            Ok(Err(_)) => Err(DomainError::Internal(
+                "Reverse agent dropped response".into(),
+            )),
             Err(_) => {
                 let mut pending = node.pending.lock().await;
                 pending.remove(&req_id);
@@ -291,7 +296,8 @@ impl RemoteNodeHub {
                 let latency_ms = start.elapsed().as_millis() as u64;
                 if let Some(tok) = bearer_token.filter(|t| !t.trim().is_empty()) {
                     let ov_url = format!("{base}/api/v1/system/overview");
-                    if let Ok(ov_resp) = self.http.get(&ov_url).bearer_auth(tok.trim()).send().await {
+                    if let Ok(ov_resp) = self.http.get(&ov_url).bearer_auth(tok.trim()).send().await
+                    {
                         if ov_resp.status().is_success() {
                             if let Ok(ov) = ov_resp.json::<HostOverview>().await {
                                 return TestConnectionResponse {
@@ -471,8 +477,20 @@ pub fn history_point_from_frame(frame: &TelemetryFrame) -> PerfHistoryPoint {
         .fold(0.0_f32, f32::max);
     let disk_read_bps = frame.disks.iter().map(|d| d.read_bytes_per_sec).sum();
     let disk_write_bps = frame.disks.iter().map(|d| d.write_bytes_per_sec).sum();
-    let net_rx_bps = frame.networks.iter().map(|n| n.rx_bytes_per_sec).sum();
-    let net_tx_bps = frame.networks.iter().map(|n| n.tx_bytes_per_sec).sum();
+    let mut net_rx_bps = 0u64;
+    let mut net_tx_bps = 0u64;
+    let mut per_network = std::collections::HashMap::with_capacity(frame.networks.len());
+    for net in &frame.networks {
+        net_rx_bps = net_rx_bps.saturating_add(net.rx_bytes_per_sec);
+        net_tx_bps = net_tx_bps.saturating_add(net.tx_bytes_per_sec);
+        per_network.insert(
+            net.name.clone(),
+            crate::domain::entities::telemetry::NetworkHistorySample {
+                rx_bps: net.rx_bytes_per_sec,
+                tx_bps: net.tx_bytes_per_sec,
+            },
+        );
+    }
 
     PerfHistoryPoint {
         timestamp_ms: frame.timestamp_ms,
@@ -485,6 +503,7 @@ pub fn history_point_from_frame(frame: &TelemetryFrame) -> PerfHistoryPoint {
         net_rx_bps,
         net_tx_bps,
         gpu_pct: frame.gpu.utilization_pct,
+        per_network,
     }
 }
 
@@ -532,7 +551,11 @@ pub async fn run_reverse_agent_loop(
                     "cpu_label": cpu_label,
                     "snapshot": initial,
                 });
-                if sink.send(WsClientMsg::Text(hello.to_string().into())).await.is_err() {
+                if sink
+                    .send(WsClientMsg::Text(hello.to_string().into()))
+                    .await
+                    .is_err()
+                {
                     continue;
                 }
 
@@ -629,13 +652,9 @@ async fn execute_local_agent_command(
                 .ok_or_else(|| "Missing pid".to_owned())?;
             let req: SetPriorityRequest = serde_json::from_value(payload)
                 .map_err(|e| format!("Invalid priority payload: {e}"))?;
-            let res = win32_controls::set_process_priority(
-                Some(&frame),
-                pid,
-                &req.priority,
-                current_pid,
-            )
-            .map_err(|e| e.to_string())?;
+            let res =
+                win32_controls::set_process_priority(Some(&frame), pid, &req.priority, current_pid)
+                    .map_err(|e| e.to_string())?;
             serde_json::to_value(res).map_err(|e| e.to_string())
         }
         "affinity" => {
@@ -727,8 +746,8 @@ async fn execute_local_agent_command(
                 .as_u64()
                 .and_then(|v| u32::try_from(v).ok())
                 .ok_or_else(|| "Missing pid".to_owned())?;
-            let req: TerminateProcessRequest = serde_json::from_value(payload)
-                .unwrap_or(TerminateProcessRequest {
+            let req: TerminateProcessRequest =
+                serde_json::from_value(payload).unwrap_or(TerminateProcessRequest {
                     tree: false,
                     signal: None,
                 });
@@ -815,8 +834,7 @@ async fn execute_local_agent_command(
                         }
                         PanicReliefMode::KillTop | PanicReliefMode::KillTreeTop => {
                             let tree = req.mode == PanicReliefMode::KillTreeTop;
-                            let res =
-                                win32_perf::terminate_process_native(pid, tree, current_pid);
+                            let res = win32_perf::terminate_process_native(pid, tree, current_pid);
                             affected.push(PanicReliefActionItem {
                                 pid,
                                 name: proc_name,

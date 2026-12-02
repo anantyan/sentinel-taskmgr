@@ -54,6 +54,8 @@ export interface DiskTelemetry {
   active_time_pct: number;
 }
 
+export type NetworkAdapterKind = "wifi" | "ethernet" | "bluetooth" | "vpn" | "other";
+
 export interface NetworkTelemetry {
   name: string;
   rx_bytes_per_sec: number;
@@ -63,6 +65,15 @@ export interface NetworkTelemetry {
   ipv4: string | null;
   ipv6: string | null;
   is_tailscale: boolean;
+  adapter_kind?: NetworkAdapterKind;
+  description?: string | null;
+  link_speed_bps?: number | null;
+  is_connected?: boolean;
+}
+
+export interface NetworkHistorySample {
+  rx_bps: number;
+  tx_bps: number;
 }
 
 export interface GpuTelemetry {
@@ -84,6 +95,7 @@ export interface PerfHistoryPoint {
   net_rx_bps: number;
   net_tx_bps: number;
   gpu_pct: number;
+  per_network?: Record<string, NetworkHistorySample>;
 }
 
 export interface TelemetryFrame {

@@ -69,11 +69,39 @@ describe("useTelemetryStore (Bounded 60-Point Ring Buffer)", () => {
     expect(useTelemetryStore.getState().history).toHaveLength(60);
 
     for (let i = 76; i <= 110; i++) {
-      useTelemetryStore.getState().applyTick(makeFrame(i * 1000, 44));
+      const f = makeFrame(i * 1000, 44);
+      f.networks = [
+        {
+          name: "Wi-Fi 3",
+          rx_bytes_per_sec: i * 1000,
+          tx_bytes_per_sec: 500,
+          total_rx_bytes: 1_000_000,
+          total_tx_bytes: 20_000,
+          ipv4: "192.168.1.10",
+          ipv6: null,
+          is_tailscale: false,
+          adapter_kind: "wifi",
+        },
+        {
+          name: "Bluetooth Network Connection",
+          rx_bytes_per_sec: 0,
+          tx_bytes_per_sec: 0,
+          total_rx_bytes: 100,
+          total_tx_bytes: 50,
+          ipv4: "192.168.44.5",
+          ipv6: null,
+          is_tailscale: false,
+          adapter_kind: "bluetooth",
+        },
+      ];
+      useTelemetryStore.getState().applyTick(f);
     }
 
     const history = useTelemetryStore.getState().history;
     expect(history).toHaveLength(60);
-    expect(history[history.length - 1]?.cpu_total).toBe(44);
+    const last = history[history.length - 1];
+    expect(last?.cpu_total).toBe(44);
+    expect(last?.per_network?.["Wi-Fi 3"]).toEqual({ rx_bps: 110_000, tx_bps: 500 });
+    expect(last?.per_network?.["Bluetooth Network Connection"]).toEqual({ rx_bps: 0, tx_bps: 0 });
   });
 });

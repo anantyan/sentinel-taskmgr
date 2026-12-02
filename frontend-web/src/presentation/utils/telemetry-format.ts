@@ -32,6 +32,19 @@ export function formatNetworkBitsPerSec(bytesPerSec: number): string {
   return `${(bitsPerSec / 1_000).toFixed(0)} Kbps`;
 }
 
+export function formatLinkSpeedBitsPerSec(bitsPerSec?: number | null): string {
+  if (!bitsPerSec || !Number.isFinite(bitsPerSec) || bitsPerSec <= 0) return "-";
+  if (bitsPerSec >= 1_000_000_000) {
+    const gbps = bitsPerSec / 1_000_000_000;
+    return `${Number.isInteger(gbps) ? gbps.toFixed(0) : gbps.toFixed(1)} Gbps`;
+  }
+  if (bitsPerSec >= 1_000_000) {
+    const mbps = bitsPerSec / 1_000_000;
+    return `${Number.isInteger(mbps) ? mbps.toFixed(0) : mbps.toFixed(1)} Mbps`;
+  }
+  return `${(bitsPerSec / 1_000).toFixed(0)} Kbps`;
+}
+
 export function formatGhz(mhz: number): string {
   if (!Number.isFinite(mhz) || mhz <= 0) return "0.00 GHz";
   return `${(mhz / 1000).toFixed(2)} GHz`;

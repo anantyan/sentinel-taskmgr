@@ -26,9 +26,14 @@ function frameToHistoryPoint(frame: TelemetryFrame): PerfHistoryPoint {
 
   let netRxBps = 0;
   let netTxBps = 0;
+  const perNetwork: Record<string, { rx_bps: number; tx_bps: number }> = {};
   for (const n of frame.networks) {
     netRxBps += n.rx_bytes_per_sec;
     netTxBps += n.tx_bytes_per_sec;
+    perNetwork[n.name] = {
+      rx_bps: n.rx_bytes_per_sec,
+      tx_bps: n.tx_bytes_per_sec,
+    };
   }
 
   return {
@@ -42,6 +47,7 @@ function frameToHistoryPoint(frame: TelemetryFrame): PerfHistoryPoint {
     net_rx_bps: netRxBps,
     net_tx_bps: netTxBps,
     gpu_pct: frame.gpu.utilization_pct,
+    per_network: perNetwork,
   };
 }
 

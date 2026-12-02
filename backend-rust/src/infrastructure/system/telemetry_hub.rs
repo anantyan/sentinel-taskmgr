@@ -11,10 +11,15 @@ use sysinfo::{
 use tokio::sync::watch;
 
 use crate::domain::entities::telemetry::{
-    CpuTelemetry, DiskTelemetry, GpuTelemetry, MemoryTelemetry, NetworkTelemetry, PerfHistoryPoint,
-    ProcessCategory, ProcessItem, ProcessRuntimeStatus, TelemetryFrame, TelemetrySnapshotPayload,
+    CpuTelemetry, DiskTelemetry, GpuTelemetry, MemoryTelemetry, NetworkAdapterKind,
+    NetworkHistorySample, NetworkTelemetry, PerfHistoryPoint, ProcessCategory, ProcessItem,
+    ProcessRuntimeStatus, TelemetryFrame, TelemetrySnapshotPayload,
 };
 use crate::domain::policies::hard_whitelist::is_hard_protected_process;
+use crate::infrastructure::system::network_probe::{
+    classify_adapter_kind, find_adapter_meta, probe_os_network_adapters,
+    should_include_network_adapter,
+};
 use crate::infrastructure::system::win32_perf::{
     collect_win32_memory_perf, read_primary_gpu_name, visible_pids_or_empty, Win32PdhSampler,
 };
@@ -70,6 +75,7 @@ struct CollectorState {
     current_pid: u32,
     prev_disk_io: HashMap<String, (u64, u64)>,
     last_tick: Instant,
+    tick_count: u64,
 }
 
 impl CollectorState {
@@ -116,6 +122,7 @@ impl CollectorState {
             current_pid: std::process::id(),
             prev_disk_io,
             last_tick: Instant::now(),
+            tick_count: 0,
         }
     }
 
@@ -123,6 +130,7 @@ impl CollectorState {
         let now = Instant::now();
         let elapsed_secs = now.duration_since(self.last_tick).as_secs_f64().max(0.15);
         self.last_tick = now;
+        self.tick_count = self.tick_count.wrapping_add(1);
 
         self.sys.refresh_cpu_all();
         self.sys.refresh_memory();
@@ -137,15 +145,11 @@ impl CollectorState {
                 .with_user(UpdateKind::OnlyIfNotSet),
         );
         self.disks.refresh(false);
-        self.networks.refresh(false);
+        self.networks.refresh(self.tick_count % 3 == 0);
 
         let win32_mem = collect_win32_memory_perf();
         let visible_pids = visible_pids_or_empty();
-        let pdh_sample = self
-            .pdh
-            .as_mut()
-            .map(|p| p.sample())
-            .unwrap_or_default();
+        let pdh_sample = self.pdh.as_mut().map(|p| p.sample()).unwrap_or_default();
 
         let logical_processors = self.sys.cpus().len().max(1);
         let physical_cores = self.sys.physical_core_count().unwrap_or(logical_processors);
@@ -171,7 +175,10 @@ impl CollectorState {
 
         let total_mem = self.sys.total_memory();
         let used_mem = self.sys.used_memory();
-        let available_mem = self.sys.available_memory().max(total_mem.saturating_sub(used_mem));
+        let available_mem = self
+            .sys
+            .available_memory()
+            .max(total_mem.saturating_sub(used_mem));
         let mem_pct = if total_mem > 0 {
             ((used_mem as f64 / total_mem as f64) * 100.0) as f32
         } else {
@@ -182,7 +189,11 @@ impl CollectorState {
         for d in self.disks.list() {
             let mount = d.mount_point().to_string_lossy().into_owned();
             let usage = d.usage();
-            let (prev_r, prev_w) = self.prev_disk_io.get(&mount).copied().unwrap_or((usage.read_bytes, usage.written_bytes));
+            let (prev_r, prev_w) = self
+                .prev_disk_io
+                .get(&mount)
+                .copied()
+                .unwrap_or((usage.read_bytes, usage.written_bytes));
             let delta_r = usage.read_bytes.saturating_sub(prev_r);
             let delta_w = usage.written_bytes.saturating_sub(prev_w);
             self.prev_disk_io
@@ -197,7 +208,11 @@ impl CollectorState {
             disks_out.push(DiskTelemetry {
                 name: {
                     let n = d.name().to_string_lossy().trim().to_owned();
-                    if n.is_empty() { mount.clone() } else { n }
+                    if n.is_empty() {
+                        mount.clone()
+                    } else {
+                        n
+                    }
                 },
                 mount_point: mount,
                 file_system: d.file_system().to_string_lossy().into_owned(),
@@ -210,6 +225,7 @@ impl CollectorState {
             });
         }
 
+        let os_adapters = probe_os_network_adapters();
         let mut networks_out = Vec::new();
         for (name, data) in &self.networks {
             let mut ipv4: Option<String> = None;
@@ -225,16 +241,22 @@ impl CollectorState {
                     _ => {}
                 }
             }
-            let lower_name = name.to_ascii_lowercase();
-            let is_loopback = lower_name.contains("loopback");
-            if is_loopback && ipv4.is_none() {
-                continue;
-            }
-            let is_tailscale = lower_name.contains("tailscale")
-                || ipv4.as_deref().is_some_and(|ip| ip.starts_with("100."));
-
+            let os_meta = find_adapter_meta(&os_adapters, name);
             let rx_bps = (data.received() as f64 / elapsed_secs) as u64;
             let tx_bps = (data.transmitted() as f64 / elapsed_secs) as u64;
+
+            if !should_include_network_adapter(name, ipv4.as_deref(), rx_bps, tx_bps, os_meta) {
+                continue;
+            }
+
+            let lower_name = name.to_ascii_lowercase();
+            let is_tailscale = lower_name.contains("tailscale")
+                || ipv4.as_deref().is_some_and(|ip| ip.starts_with("100."));
+            let adapter_kind = os_meta
+                .map(|m| m.kind)
+                .unwrap_or_else(|| classify_adapter_kind(name, None, None, is_tailscale));
+            let description = os_meta.and_then(|m| m.description.clone());
+            let link_speed_bps = os_meta.and_then(|m| m.link_speed_bps);
 
             networks_out.push(NetworkTelemetry {
                 name: name.clone(),
@@ -245,11 +267,23 @@ impl CollectorState {
                 ipv4,
                 ipv6,
                 is_tailscale,
+                adapter_kind,
+                description,
+                link_speed_bps,
+                is_connected: os_meta.map(|m| m.is_up).unwrap_or(true),
             });
         }
         networks_out.sort_by(|a, b| {
-            (b.rx_bytes_per_sec + b.tx_bytes_per_sec)
-                .cmp(&(a.rx_bytes_per_sec + a.tx_bytes_per_sec))
+            let priority = |k: NetworkAdapterKind| -> u8 {
+                match k {
+                    NetworkAdapterKind::Wifi | NetworkAdapterKind::Ethernet => 0,
+                    NetworkAdapterKind::Vpn => 1,
+                    NetworkAdapterKind::Bluetooth => 2,
+                    NetworkAdapterKind::Other => 3,
+                }
+            };
+            priority(a.adapter_kind)
+                .cmp(&priority(b.adapter_kind))
                 .then_with(|| a.name.cmp(&b.name))
         });
 
@@ -262,7 +296,8 @@ impl CollectorState {
                 .map(|p| p.to_string_lossy().into_owned())
                 .filter(|s| !s.is_empty());
             let is_protected = is_hard_protected_process(&name, pid, self.current_pid);
-            let category = classify_process(pid, &name, exe_path.as_deref(), is_protected, &visible_pids);
+            let category =
+                classify_process(pid, &name, exe_path.as_deref(), is_protected, &visible_pids);
 
             let disk = proc_info.disk_usage();
             let cpu_pct = (proc_info.cpu_usage() / logical_processors as f32).clamp(0.0, 100.0);
@@ -414,8 +449,20 @@ fn frame_to_history_point(frame: &TelemetryFrame) -> PerfHistoryPoint {
         .fold(0.0_f32, f32::max);
     let disk_read_bps = frame.disks.iter().map(|d| d.read_bytes_per_sec).sum();
     let disk_write_bps = frame.disks.iter().map(|d| d.write_bytes_per_sec).sum();
-    let net_rx_bps = frame.networks.iter().map(|n| n.rx_bytes_per_sec).sum();
-    let net_tx_bps = frame.networks.iter().map(|n| n.tx_bytes_per_sec).sum();
+    let mut net_rx_bps = 0u64;
+    let mut net_tx_bps = 0u64;
+    let mut per_network = HashMap::with_capacity(frame.networks.len());
+    for net in &frame.networks {
+        net_rx_bps = net_rx_bps.saturating_add(net.rx_bytes_per_sec);
+        net_tx_bps = net_tx_bps.saturating_add(net.tx_bytes_per_sec);
+        per_network.insert(
+            net.name.clone(),
+            NetworkHistorySample {
+                rx_bps: net.rx_bytes_per_sec,
+                tx_bps: net.tx_bytes_per_sec,
+            },
+        );
+    }
 
     PerfHistoryPoint {
         timestamp_ms: frame.timestamp_ms,
@@ -428,6 +475,7 @@ fn frame_to_history_point(frame: &TelemetryFrame) -> PerfHistoryPoint {
         net_rx_bps,
         net_tx_bps,
         gpu_pct: frame.gpu.utilization_pct,
+        per_network,
     }
 }
 
@@ -523,5 +571,99 @@ impl TelemetryHub {
             requested_fast_clients: Arc::clone(&self.requested_fast_clients),
             is_fast: fast,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::domain::entities::telemetry::NetworkAdapterKind;
+
+    #[test]
+    fn frame_to_history_point_tracks_per_adapter_series_without_mixing_wifi_and_bluetooth() {
+        let frame = TelemetryFrame {
+            pc_id: "local".into(),
+            timestamp_ms: 1_700_000_000_000,
+            cpu: CpuTelemetry {
+                brand: "CPU".into(),
+                total_usage_pct: 10.0,
+                per_core_usage_pct: vec![10.0],
+                frequency_mhz: 3000,
+                base_frequency_mhz: 3000,
+                physical_cores: 1,
+                logical_processors: 1,
+                process_count: 10,
+                thread_count: 20,
+                handle_count: 30,
+                uptime_seconds: 60,
+            },
+            memory: MemoryTelemetry {
+                total_bytes: 1000,
+                used_bytes: 500,
+                available_bytes: 500,
+                usage_pct: 50.0,
+                committed_bytes: 500,
+                commit_limit_bytes: 1000,
+                cached_bytes: 100,
+                paged_pool_bytes: 50,
+                non_paged_pool_bytes: 50,
+            },
+            disks: vec![],
+            networks: vec![
+                NetworkTelemetry {
+                    name: "Wi-Fi 3".into(),
+                    rx_bytes_per_sec: 2_500_000,
+                    tx_bytes_per_sec: 120_000,
+                    total_rx_bytes: 10_000_000,
+                    total_tx_bytes: 500_000,
+                    ipv4: Some("192.168.1.50".into()),
+                    ipv6: None,
+                    is_tailscale: false,
+                    adapter_kind: NetworkAdapterKind::Wifi,
+                    description: Some("TP-Link Wireless USB Adapter".into()),
+                    link_speed_bps: Some(72_200_000),
+                    is_connected: true,
+                },
+                NetworkTelemetry {
+                    name: "Bluetooth Network Connection".into(),
+                    rx_bytes_per_sec: 0,
+                    tx_bytes_per_sec: 0,
+                    total_rx_bytes: 1024,
+                    total_tx_bytes: 512,
+                    ipv4: Some("192.168.44.5".into()),
+                    ipv6: None,
+                    is_tailscale: false,
+                    adapter_kind: NetworkAdapterKind::Bluetooth,
+                    description: Some("Bluetooth Device (Personal Area Network)".into()),
+                    link_speed_bps: Some(3_000_000),
+                    is_connected: true,
+                },
+            ],
+            gpu: GpuTelemetry {
+                name: "GPU".into(),
+                utilization_pct: 0.0,
+                dedicated_used_bytes: 0,
+                shared_used_bytes: 0,
+                available: false,
+            },
+            processes: vec![],
+        };
+
+        let pt = frame_to_history_point(&frame);
+        assert_eq!(pt.net_rx_bps, 2_500_000);
+        assert_eq!(
+            pt.per_network.get("Wi-Fi 3").copied(),
+            Some(NetworkHistorySample {
+                rx_bps: 2_500_000,
+                tx_bps: 120_000
+            })
+        );
+        assert_eq!(
+            pt.per_network.get("Bluetooth Network Connection").copied(),
+            Some(NetworkHistorySample {
+                rx_bps: 0,
+                tx_bps: 0
+            })
+        );
     }
 }

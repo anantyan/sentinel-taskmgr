@@ -103,6 +103,27 @@ fn test_telemetry_hub_produces_valid_initial_snapshot() {
     for proc_item in &payload.snapshot.processes {
         assert!((0.0..=100.0).contains(&proc_item.cpu_pct));
     }
+    let last_pt = payload.history.last().unwrap();
+    for net in &payload.snapshot.networks {
+        assert!(
+            net.is_connected,
+            "Inactive adapter leaked into telemetry: {}",
+            net.name
+        );
+        assert!(
+            last_pt.per_network.contains_key(&net.name),
+            "Missing per_network history key for adapter: {}",
+            net.name
+        );
+    }
+    assert_eq!(last_pt.per_network.len(), payload.snapshot.networks.len());
+    let summary: Vec<String> = payload
+        .snapshot
+        .networks
+        .iter()
+        .map(|n| format!("{} ({:?}, up={}, speed={:?})", n.name, n.adapter_kind, n.is_connected, n.link_speed_bps))
+        .collect();
+    eprintln!("LIVE_ACTIVE_ADAPTERS: {:?}", summary);
 }
 
 #[tokio::test]

@@ -1,6 +1,7 @@
 import { useSystemOverviewQuery } from "@/application/hooks/use-system";
 import { useTrimMemoryMutation } from "@/application/hooks/use-telemetry-stream";
 import { resolveHostCapabilities } from "@/domain/entities/pc-profile.entity";
+import type { NetworkTelemetry, PerfHistoryPoint } from "@/domain/entities/telemetry.entity";
 import { LiveCanvasChart } from "@/presentation/components/charts/LiveCanvasChart";
 import { useAuthStore } from "@/presentation/stores/auth.store";
 import { useLatestTelemetry, usePerfHistory } from "@/presentation/stores/telemetry.store";
@@ -8,22 +9,119 @@ import { useUiStore } from "@/presentation/stores/ui.store";
 import {
   formatBytes,
   formatGhz,
+  formatLinkSpeedBitsPerSec,
   formatNetworkBitsPerSec,
   formatRateBps,
   formatUptimeClock,
 } from "@/presentation/utils/telemetry-format";
 import {
+  Bluetooth,
   Broom,
   Cpu,
+  Globe,
   GraphicsCard,
   HardDrive,
   LockKey,
   Memory,
+  PlugsConnected,
+  ShieldCheck,
   WifiHigh,
 } from "@phosphor-icons/react";
 import { useState } from "react";
 
 type PerfResourceTab = "cpu" | "memory" | "disk" | "network" | "gpu";
+
+export function getNetworkAdapterSeries(
+  history: PerfHistoryPoint[],
+  adapterName: string,
+  totalAdapterCount: number,
+): { rxSeries: number[]; txSeries: number[]; maxScale: number } {
+  const rxSeries: number[] = [];
+  const txSeries: number[] = [];
+  for (const h of history) {
+    const sample = h.per_network?.[adapterName];
+    if (sample) {
+      rxSeries.push(sample.rx_bps);
+      txSeries.push(sample.tx_bps);
+    } else if (!h.per_network && totalAdapterCount <= 1) {
+      rxSeries.push(h.net_rx_bps);
+      txSeries.push(h.net_tx_bps);
+    } else {
+      rxSeries.push(0);
+      txSeries.push(0);
+    }
+  }
+  const maxScale = Math.max(1024 * 16, ...rxSeries, ...txSeries);
+  return { rxSeries, txSeries, maxScale };
+}
+
+function getAdapterVisual(net: NetworkTelemetry) {
+  const lower = `${net.name} ${net.description ?? ""}`.toLowerCase();
+  const kind =
+    net.adapter_kind ??
+    (net.is_tailscale || lower.includes("tailscale")
+      ? "vpn"
+      : lower.includes("bluetooth")
+        ? "bluetooth"
+        : lower.includes("wi-fi") || lower.includes("wifi") || lower.includes("wireless")
+          ? "wifi"
+          : lower.includes("ethernet")
+            ? "ethernet"
+            : "other");
+
+  switch (kind) {
+    case "bluetooth":
+      return {
+        kind,
+        Icon: Bluetooth,
+        color: "#3B82F6",
+        secondaryColor: "#93C5FD",
+        badge: "BT",
+        badgeClass: "bg-[#3B82F6]/20 text-[#60A5FA]",
+        subtitle: "Bluetooth Personal Area Network",
+      };
+    case "vpn":
+      return {
+        kind,
+        Icon: ShieldCheck,
+        color: "#D9822B",
+        secondaryColor: "#60CDFF",
+        badge: "VPN",
+        badgeClass: "bg-[#D9822B]/20 text-[#F5A65B]",
+        subtitle: net.is_tailscale ? "Tailscale Mesh VPN Interface" : "Virtual Private Network",
+      };
+    case "ethernet":
+      return {
+        kind,
+        Icon: PlugsConnected,
+        color: "#10B981",
+        secondaryColor: "#60CDFF",
+        badge: "LAN",
+        badgeClass: "bg-[#10B981]/20 text-[#34D399]",
+        subtitle: "Wired Ethernet Adapter",
+      };
+    case "wifi":
+      return {
+        kind,
+        Icon: WifiHigh,
+        color: "#D9822B",
+        secondaryColor: "#60CDFF",
+        badge: null,
+        badgeClass: "",
+        subtitle: "Wi-Fi Wireless Adapter",
+      };
+    default:
+      return {
+        kind,
+        Icon: Globe,
+        color: "#D9822B",
+        secondaryColor: "#60CDFF",
+        badge: null,
+        badgeClass: "",
+        subtitle: "Network Adapter",
+      };
+  }
+}
 
 export function PerformancePage() {
   const { snapshot } = useLatestTelemetry();
@@ -36,7 +134,7 @@ export function PerformancePage() {
 
   const [selectedTab, setSelectedTab] = useState<PerfResourceTab>("cpu");
   const [selectedDiskIdx, setSelectedDiskIdx] = useState(0);
-  const [selectedNetIdx, setSelectedNetIdx] = useState(0);
+  const [selectedNetName, setSelectedNetName] = useState<string | null>(null);
   const [cpuGridMode, setCpuGridMode] = useState<"overall" | "logical">("logical");
   const [trimResultMsg, setTrimResultMsg] = useState<string | null>(null);
 
@@ -55,12 +153,13 @@ export function PerformancePage() {
   const diskSeries = history.map((h) => h.disk_active_pct);
   const gpuSeries = history.map((h) => h.gpu_pct);
 
-  const netRxSeries = history.map((h) => h.net_rx_bps);
-  const netTxSeries = history.map((h) => h.net_tx_bps);
-  const maxNetScale = Math.max(1024 * 64, ...netRxSeries, ...netTxSeries);
-
   const primaryDisk = snapshot.disks[selectedDiskIdx] ?? snapshot.disks[0];
-  const primaryNet = snapshot.networks[selectedNetIdx] ?? snapshot.networks[0];
+  const primaryNet =
+    snapshot.networks.find((n) => n.name === selectedNetName) ?? snapshot.networks[0];
+  const primaryNetSeries = primaryNet
+    ? getNetworkAdapterSeries(history, primaryNet.name, snapshot.networks.length)
+    : null;
+  const primaryNetVisual = primaryNet ? getAdapterVisual(primaryNet) : null;
 
   const isActionUnlocked = Boolean(
     actionToken && actionExpiresAt && actionExpiresAt > Math.floor(Date.now() / 1000),
@@ -171,45 +270,54 @@ export function PerformancePage() {
           </button>
         ))}
 
-        {/* Network Adapters */}
-        {snapshot.networks.slice(0, 3).map((net, idx) => (
-          <button
-            key={net.name}
-            type="button"
-            onClick={() => {
-              setSelectedNetIdx(idx);
-              setSelectedTab("network");
-            }}
-            className={`flex min-w-[175px] flex-col gap-1.5 rounded-lg border p-2.5 text-left transition-colors lg:min-w-0 ${
-              selectedTab === "network" && selectedNetIdx === idx
-                ? "border-[#D9822B] bg-[var(--win-surface-elevated)]"
-                : "border-[var(--win-border)] bg-[var(--win-surface)] hover:bg-[var(--win-surface-elevated)]/60"
-            }`}
-          >
-            <div className="flex items-center justify-between gap-1 text-xs font-semibold">
-              <span className="flex items-center gap-1.5 truncate">
-                <WifiHigh size={15} className="shrink-0 text-[#D9822B]" />
-                <span className="truncate">{net.is_tailscale ? "Tailscale" : net.name}</span>
-              </span>
-              {net.is_tailscale && (
-                <span className="rounded bg-[#D9822B]/20 px-1 text-[9px] text-[#F5A65B]">VPN</span>
-              )}
-            </div>
-            <p className="font-mono-num truncate text-[10px] text-[var(--win-text-secondary)]">
-              R: {formatNetworkBitsPerSec(net.rx_bytes_per_sec)} · S:{" "}
-              {formatNetworkBitsPerSec(net.tx_bytes_per_sec)}
-            </p>
-            <LiveCanvasChart
-              values={netRxSeries}
-              secondaryValues={netTxSeries}
-              maxValue={maxNetScale}
-              color="#D9822B"
-              secondaryColor="#60CDFF"
-              height={34}
-              showGrid={false}
-            />
-          </button>
-        ))}
+        {/* Network Adapters (each adapter gets its own independent RX/TX graph, icon & color) */}
+        {snapshot.networks.slice(0, 6).map((net) => {
+          const visual = getAdapterVisual(net);
+          const Icon = visual.Icon;
+          const netSeries = getNetworkAdapterSeries(history, net.name, snapshot.networks.length);
+          const isSelected = selectedTab === "network" && primaryNet?.name === net.name;
+          return (
+            <button
+              key={net.name}
+              type="button"
+              onClick={() => {
+                setSelectedNetName(net.name);
+                setSelectedTab("network");
+              }}
+              className={`flex min-w-[175px] flex-col gap-1.5 rounded-lg border p-2.5 text-left transition-colors lg:min-w-0 ${
+                isSelected
+                  ? "bg-[var(--win-surface-elevated)]"
+                  : "border-[var(--win-border)] bg-[var(--win-surface)] hover:bg-[var(--win-surface-elevated)]/60"
+              }`}
+              style={isSelected ? { borderColor: visual.color } : undefined}
+            >
+              <div className="flex items-center justify-between gap-1 text-xs font-semibold">
+                <span className="flex items-center gap-1.5 truncate">
+                  <Icon size={15} className="shrink-0" style={{ color: visual.color }} />
+                  <span className="truncate">{net.is_tailscale ? "Tailscale" : net.name}</span>
+                </span>
+                {visual.badge && (
+                  <span className={`rounded px-1 text-[9px] font-bold ${visual.badgeClass}`}>
+                    {visual.badge}
+                  </span>
+                )}
+              </div>
+              <p className="font-mono-num truncate text-[10px] text-[var(--win-text-secondary)]">
+                R: {formatNetworkBitsPerSec(net.rx_bytes_per_sec)} · S:{" "}
+                {formatNetworkBitsPerSec(net.tx_bytes_per_sec)}
+              </p>
+              <LiveCanvasChart
+                values={netSeries.rxSeries}
+                secondaryValues={netSeries.txSeries}
+                maxValue={netSeries.maxScale}
+                color={visual.color}
+                secondaryColor={visual.secondaryColor}
+                height={34}
+                showGrid={false}
+              />
+            </button>
+          );
+        })}
 
         {/* GPU Card */}
         <button
@@ -541,53 +649,81 @@ export function PerformancePage() {
           </div>
         )}
 
-        {selectedTab === "network" && primaryNet && (
+        {selectedTab === "network" && primaryNet && primaryNetSeries && primaryNetVisual && (
           <div className="space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h1 className="text-lg font-semibold">{primaryNet.name}</h1>
                 <p className="text-xs text-[var(--win-text-secondary)]">
-                  {primaryNet.is_tailscale
-                    ? "Tailscale Mesh VPN Interface"
-                    : "Physical / Virtual Network Adapter"}
+                  {primaryNet.description ?? primaryNetVisual.subtitle}
                 </p>
               </div>
-              {primaryNet.is_tailscale && (
-                <span className="rounded-md bg-[#D9822B]/20 px-2.5 py-1 text-xs font-semibold text-[#F5A65B]">
-                  Tailscale Active
-                </span>
-              )}
+              <div className="flex items-center gap-2">
+                {primaryNet.link_speed_bps && (
+                  <span className="font-mono-num rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] px-2 py-1 text-[11px] font-semibold text-[var(--win-text-secondary)]">
+                    Link {formatLinkSpeedBitsPerSec(primaryNet.link_speed_bps)}
+                  </span>
+                )}
+                {primaryNet.is_tailscale ? (
+                  <span className="rounded-md bg-[#D9822B]/20 px-2.5 py-1 text-xs font-semibold text-[#F5A65B]">
+                    Tailscale Active
+                  </span>
+                ) : (
+                  primaryNetVisual.badge && (
+                    <span
+                      className={`rounded-md px-2.5 py-1 text-xs font-semibold ${primaryNetVisual.badgeClass}`}
+                    >
+                      {primaryNetVisual.badge === "BT"
+                        ? "Bluetooth PAN Active"
+                        : primaryNetVisual.badge}
+                    </span>
+                  )
+                )}
+              </div>
             </div>
             <div className="rounded-lg border border-[var(--win-border)] bg-[var(--win-surface-subtle)] p-3">
               <div className="mb-2 flex items-center justify-between text-xs text-[var(--win-text-secondary)]">
                 <span>Throughput (Solid: Receive · Dashed: Send)</span>
-                <span className="font-mono-num">{formatNetworkBitsPerSec(maxNetScale)}</span>
+                <span className="font-mono-num" data-testid="net-chart-max-scale">
+                  {formatNetworkBitsPerSec(primaryNetSeries.maxScale)}
+                </span>
               </div>
               <LiveCanvasChart
-                values={netRxSeries}
-                secondaryValues={netTxSeries}
-                maxValue={maxNetScale}
-                color="#D9822B"
-                secondaryColor="#60CDFF"
+                values={primaryNetSeries.rxSeries}
+                secondaryValues={primaryNetSeries.txSeries}
+                maxValue={primaryNetSeries.maxScale}
+                color={primaryNetVisual.color}
+                secondaryColor={primaryNetVisual.secondaryColor}
                 height={200}
               />
             </div>
             <dl className="grid grid-cols-2 gap-x-6 gap-y-3 border-t border-[var(--win-border)] pt-4 text-xs sm:grid-cols-4">
               <div>
                 <dt className="text-[var(--win-text-secondary)]">Receive</dt>
-                <dd className="font-mono-num mt-0.5 text-base font-bold text-[#D9822B]">
+                <dd
+                  className="font-mono-num mt-0.5 text-base font-bold"
+                  style={{ color: primaryNetVisual.color }}
+                >
                   {formatNetworkBitsPerSec(primaryNet.rx_bytes_per_sec)}
                 </dd>
               </div>
               <div>
                 <dt className="text-[var(--win-text-secondary)]">Send</dt>
-                <dd className="font-mono-num mt-0.5 text-base font-bold text-[#60CDFF]">
+                <dd
+                  className="font-mono-num mt-0.5 text-base font-bold"
+                  style={{ color: primaryNetVisual.secondaryColor }}
+                >
                   {formatNetworkBitsPerSec(primaryNet.tx_bytes_per_sec)}
                 </dd>
               </div>
               <div>
-                <dt className="text-[var(--win-text-secondary)]">IPv4 address</dt>
-                <dd className="font-mono-num mt-0.5 font-semibold">{primaryNet.ipv4 ?? "-"}</dd>
+                <dt className="text-[var(--win-text-secondary)]">IPv4 / Link Speed</dt>
+                <dd className="font-mono-num mt-0.5 font-semibold">
+                  {primaryNet.ipv4 ?? "-"}
+                  {primaryNet.link_speed_bps
+                    ? ` · ${formatLinkSpeedBitsPerSec(primaryNet.link_speed_bps)}`
+                    : ""}
+                </dd>
               </div>
               <div>
                 <dt className="text-[var(--win-text-secondary)]">Total RX / TX</dt>

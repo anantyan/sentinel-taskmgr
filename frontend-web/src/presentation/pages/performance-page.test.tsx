@@ -2,7 +2,7 @@ import type { TelemetryFrame } from "@/domain/entities/telemetry.entity";
 import { PerformancePage } from "@/presentation/pages/PerformancePage";
 import { useTelemetryStore } from "@/presentation/stores/telemetry.store";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
 
 const PERF_FRAME: TelemetryFrame = {
@@ -121,5 +121,87 @@ describe("PerformancePage (1:1 Windows 11 Canvas Charts)", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /GPU 0/i }));
     expect(screen.getByText(/Dedicated GPU memory/i)).toBeInTheDocument();
+  });
+
+  it("isolates Bluetooth graph scale from Wi-Fi and removes Bluetooth card immediately when turned off", () => {
+    useTelemetryStore.getState().reset();
+    const frameBothOn: TelemetryFrame = {
+      ...PERF_FRAME,
+      networks: [
+        {
+          name: "Wi-Fi 3",
+          rx_bytes_per_sec: 2_500_000,
+          tx_bytes_per_sec: 100_000,
+          total_rx_bytes: 90_000_000,
+          total_tx_bytes: 5_000_000,
+          ipv4: "192.168.1.25",
+          ipv6: null,
+          is_tailscale: false,
+          adapter_kind: "wifi",
+          description: "TP-Link Wireless USB Adapter",
+          link_speed_bps: 72_200_000,
+          is_connected: true,
+        },
+        {
+          name: "Bluetooth Network Connection",
+          rx_bytes_per_sec: 4_000,
+          tx_bytes_per_sec: 1_000,
+          total_rx_bytes: 12_000,
+          total_tx_bytes: 4_000,
+          ipv4: "192.168.44.8",
+          ipv6: null,
+          is_tailscale: false,
+          adapter_kind: "bluetooth",
+          description: "Bluetooth Device (Personal Area Network)",
+          link_speed_bps: 3_000_000,
+          is_connected: true,
+        },
+      ],
+    };
+    useTelemetryStore.getState().applyInit({
+      snapshot: frameBothOn,
+      history: [
+        {
+          timestamp_ms: 1_700_000_000_000,
+          cpu_total: 37,
+          per_core: PERF_FRAME.cpu.per_core_usage_pct,
+          memory_pct: 58,
+          disk_active_pct: 14,
+          disk_read_bps: 12_000_000,
+          disk_write_bps: 4_000_000,
+          net_rx_bps: 2_504_000,
+          net_tx_bps: 101_000,
+          gpu_pct: 18,
+          per_network: {
+            "Wi-Fi 3": { rx_bps: 2_500_000, tx_bps: 100_000 },
+            "Bluetooth Network Connection": { rx_bps: 4_000, tx_bps: 1_000 },
+          },
+        },
+      ],
+    });
+
+    renderPerformance();
+
+    // Click Bluetooth card and confirm it uses Bluetooth's own 32 Kbps / 131 Kbps floor scale, NOT Wi-Fi's 20.0 Mbps
+    fireEvent.click(screen.getByRole("button", { name: /Bluetooth Network Connection/i }));
+    expect(screen.getByText("Bluetooth PAN Active")).toBeInTheDocument();
+    expect(screen.getByTestId("net-chart-max-scale")).toHaveTextContent("131 Kbps");
+    expect(screen.getByText("32 Kbps")).toBeInTheDocument();
+
+    // Now switch to Wi-Fi 3 and verify its scale is 20.0 Mbps
+    fireEvent.click(screen.getByRole("button", { name: /Wi-Fi 3/i }));
+    expect(screen.getByTestId("net-chart-max-scale")).toHaveTextContent("20.0 Mbps");
+
+    // Simulate Bluetooth turning off (only Wi-Fi 3 remains in next tick)
+    act(() => {
+      useTelemetryStore.getState().applyTick({
+        ...frameBothOn,
+        timestamp_ms: 1_700_000_001_000,
+        networks: frameBothOn.networks.slice(0, 1),
+      });
+    });
+    expect(
+      screen.queryByRole("button", { name: /Bluetooth Network Connection/i }),
+    ).not.toBeInTheDocument();
   });
 });

@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -74,6 +75,17 @@ pub struct DiskTelemetry {
     pub active_time_pct: f32,
 }
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum NetworkAdapterKind {
+    Wifi,
+    Ethernet,
+    Bluetooth,
+    Vpn,
+    #[default]
+    Other,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NetworkTelemetry {
     pub name: String,
@@ -84,6 +96,20 @@ pub struct NetworkTelemetry {
     pub ipv4: Option<String>,
     pub ipv6: Option<String>,
     pub is_tailscale: bool,
+    #[serde(default)]
+    pub adapter_kind: NetworkAdapterKind,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub link_speed_bps: Option<u64>,
+    #[serde(default)]
+    pub is_connected: bool,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct NetworkHistorySample {
+    pub rx_bps: u64,
+    pub tx_bps: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -107,6 +133,8 @@ pub struct PerfHistoryPoint {
     pub net_rx_bps: u64,
     pub net_tx_bps: u64,
     pub gpu_pct: f32,
+    #[serde(default)]
+    pub per_network: HashMap<String, NetworkHistorySample>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
