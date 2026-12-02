@@ -217,7 +217,7 @@ fn extract_refresh_cookie(resp: &axum::response::Response) -> String {
         .to_owned()
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn test_full_auth_pin_and_system_http_flow() {
     let app = setup_test_router().await;
 
@@ -254,7 +254,12 @@ async fn test_full_auth_pin_and_system_http_flow() {
         )
         .await
         .unwrap();
-    assert_eq!(resp.status(), StatusCode::CREATED);
+    if resp.status() != StatusCode::CREATED {
+        let status = resp.status();
+        let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+        let body = String::from_utf8_lossy(&bytes);
+        panic!("Expected 201 Created from /api/v1/auth/setup, got {status}: {body}");
+    }
     let _initial_cookie = extract_refresh_cookie(&resp);
 
     // 3. Duplicate setup must return 409 Conflict
