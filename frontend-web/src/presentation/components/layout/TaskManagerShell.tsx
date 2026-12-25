@@ -1,5 +1,10 @@
 import { useLogoutMutation } from "@/application/hooks/use-auth";
-import { usePcProfilesQuery, useSystemOverviewQuery } from "@/application/hooks/use-system";
+import {
+  usePcProfilesQuery,
+  useSettingsQuery,
+  useSystemOverviewQuery,
+  useUpdateSettingsMutation,
+} from "@/application/hooks/use-system";
 import { useTelemetryStream } from "@/application/hooks/use-telemetry-stream";
 import { resolveHostCapabilities } from "@/domain/entities/pc-profile.entity";
 import { PinUnlockDialog } from "@/presentation/components/auth/PinUnlockDialog";
@@ -87,9 +92,18 @@ export function TaskManagerShell({ children }: { children: ReactNode }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const user = useAuthUser();
   const { actionToken, expiresAt } = useActionUnlockState();
-  const { theme, sidebarCollapsed, activePcId, searchQuery, mobileMoreOpen } = useUiShellState();
+  const {
+    theme,
+    sidebarCollapsed,
+    activePcId,
+    searchQuery,
+    defaultStartPage,
+    updateSpeed,
+    mobileMoreOpen,
+  } = useUiShellState();
 
-  const toggleTheme = useUiStore((s) => s.toggleTheme);
+  const setTheme = useUiStore((s) => s.setTheme);
+  const hydratePreferences = useUiStore((s) => s.hydratePreferences);
   const toggleSidebar = useUiStore((s) => s.toggleSidebar);
   const setActivePcId = useUiStore((s) => s.setActivePcId);
   const setSearchQuery = useUiStore((s) => s.setSearchQuery);
@@ -99,11 +113,32 @@ export function TaskManagerShell({ children }: { children: ReactNode }) {
 
   const overviewQuery = useSystemOverviewQuery();
   const profilesQuery = usePcProfilesQuery();
+  const settingsQuery = useSettingsQuery();
+  const updateSettings = useUpdateSettingsMutation();
   const logoutMutation = useLogoutMutation();
   const telemetryStatus = useTelemetryStatus();
   const recentAlerts = useRecentSpikeAlerts();
   const dismissAlert = useTelemetryStore((s) => s.dismissAlert);
   useTelemetryStream();
+
+  useEffect(() => {
+    if (settingsQuery.data) {
+      hydratePreferences(settingsQuery.data);
+    }
+  }, [settingsQuery.data, hydratePreferences]);
+
+  const handleToggleTheme = () => {
+    const next = theme === "dark" ? "light" : "dark";
+    setTheme(next);
+    updateSettings.mutate(
+      {
+        default_start_page: defaultStartPage,
+        update_speed: updateSpeed,
+        theme: next,
+      },
+      { onError: () => {} },
+    );
+  };
 
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [nowSecs, setNowSecs] = useState(() => Math.floor(Date.now() / 1000));
@@ -297,7 +332,7 @@ export function TaskManagerShell({ children }: { children: ReactNode }) {
           {/* Theme Toggle */}
           <button
             type="button"
-            onClick={toggleTheme}
+            onClick={handleToggleTheme}
             aria-label={`Ganti tema ke ${theme === "dark" ? "light" : "dark"} mode`}
             className="hidden h-8 w-8 items-center justify-center rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] text-[var(--win-text-secondary)] hover:text-[var(--win-text-primary)] md:flex"
           >
@@ -529,7 +564,7 @@ export function TaskManagerShell({ children }: { children: ReactNode }) {
             <div className="mt-3 flex items-center justify-between gap-2 border-t border-[var(--win-border)] pt-3">
               <button
                 type="button"
-                onClick={toggleTheme}
+                onClick={handleToggleTheme}
                 className="flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] text-xs font-medium"
               >
                 {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}

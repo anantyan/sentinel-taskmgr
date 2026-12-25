@@ -40,7 +40,10 @@ const MOCK_PROFILES: PcProfile[] = [
 const MOCK_PREFS: AppPreferences = {
   default_start_page: "/processes",
   update_speed: "normal",
+  theme: "dark",
 };
+
+const mockUpdateSettingsMutateAsync = vi.fn().mockResolvedValue(MOCK_PREFS);
 
 vi.mock("@/application/hooks/use-system", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/application/hooks/use-system")>();
@@ -48,6 +51,7 @@ vi.mock("@/application/hooks/use-system", async (importOriginal) => {
     ...actual,
     usePcProfilesQuery: () => ({ data: MOCK_PROFILES, isLoading: false }),
     useSettingsQuery: () => ({ data: MOCK_PREFS, isLoading: false }),
+    useUpdateSettingsMutation: () => ({ mutateAsync: mockUpdateSettingsMutateAsync }),
   };
 });
 
@@ -58,9 +62,12 @@ function renderWithQuery(ui: React.ReactElement) {
 
 describe("SettingsPage", () => {
   beforeEach(() => {
+    mockUpdateSettingsMutateAsync.mockClear();
     act(() => {
       useUiStore.getState().setActivePcId("local");
       useUiStore.getState().setTheme("dark");
+      useUiStore.getState().setDefaultStartPage("/processes");
+      useUiStore.getState().setUpdateSpeed("normal");
       useAuthStore.getState().setActionUnlock("action-tok", Math.floor(Date.now() / 1000) + 300);
     });
   });
@@ -84,11 +91,19 @@ describe("SettingsPage", () => {
     expect(useUiStore.getState().activePcId).toBe("remote-1");
   });
 
-  it("switches Dark / Light theme and opens Add Remote PC modal", () => {
+  it("switches Dark / Light theme, persists theme to settings API, and opens Add Remote PC modal", async () => {
     renderWithQuery(<SettingsPage />);
 
     fireEvent.click(screen.getByRole("button", { name: /Mica Light/i }));
     expect(useUiStore.getState().theme).toBe("light");
+    expect(mockUpdateSettingsMutateAsync).toHaveBeenCalledWith({
+      default_start_page: "/processes",
+      update_speed: "normal",
+      theme: "light",
+    });
+    expect(
+      await screen.findByText(/Preferensi Task Manager disimpan ke SQLite/i),
+    ).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Add Remote PC/i }));
     expect(screen.getByText(/Tambah Remote PC Target/i)).toBeInTheDocument();

@@ -9,10 +9,11 @@ import {
   useUpdatePcProfileMutation,
   useUpdateSettingsMutation,
 } from "@/application/hooks/use-system";
-import type {
-  PcProfile,
-  RotateTokenResponse,
-  TestConnectionResponse,
+import {
+  type PcProfile,
+  type RotateTokenResponse,
+  type TestConnectionResponse,
+  resolveSafeStartPage,
 } from "@/domain/entities/pc-profile.entity";
 import {
   type ChangePinFormValues,
@@ -64,8 +65,11 @@ export function SettingsPage() {
   const setActivePcId = useUiStore((s) => s.setActivePcId);
   const theme = useUiStore((s) => s.theme);
   const setTheme = useUiStore((s) => s.setTheme);
+  const defaultStartPage = useUiStore((s) => s.defaultStartPage);
+  const setDefaultStartPage = useUiStore((s) => s.setDefaultStartPage);
   const updateSpeed = useUiStore((s) => s.updateSpeed);
   const setUpdateSpeed = useUiStore((s) => s.setUpdateSpeed);
+  const hydratePreferences = useUiStore((s) => s.hydratePreferences);
   const setPinModalOpen = useUiStore((s) => s.setPinModalOpen);
 
   const { actionToken, expiresAt } = useActionUnlockState();
@@ -75,7 +79,6 @@ export function SettingsPage() {
   const [editingProfile, setEditingProfile] = useState<PcProfile | null>(null);
   const [tokenDialogData, setTokenDialogData] = useState<RotateTokenResponse | null>(null);
   const [testResults, setTestResults] = useState<Record<string, TestConnectionResponse>>({});
-  const [defaultStartPage, setDefaultStartPage] = useState("/processes");
   const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; message: string } | null>(null);
 
   const profileForm = useForm<PcProfileFormValues>({
@@ -100,9 +103,9 @@ export function SettingsPage() {
 
   useEffect(() => {
     if (settingsQuery.data) {
-      setDefaultStartPage(settingsQuery.data.default_start_page || "/processes");
+      hydratePreferences(settingsQuery.data);
     }
-  }, [settingsQuery.data]);
+  }, [settingsQuery.data, hydratePreferences]);
 
   const nowSecs = Math.floor(Date.now() / 1000);
   const isActionUnlocked = Boolean(actionToken && expiresAt && expiresAt > nowSecs);
@@ -230,13 +233,19 @@ export function SettingsPage() {
     }
   };
 
-  const handleSavePreferences = async (nextStartPage: string, nextSpeed: UpdateSpeed) => {
-    setDefaultStartPage(nextStartPage);
+  const handleSavePreferences = async (
+    nextStartPage: string,
+    nextSpeed: UpdateSpeed,
+    nextTheme?: ThemeMode,
+  ) => {
+    const safeStartPage = resolveSafeStartPage(nextStartPage);
+    setDefaultStartPage(safeStartPage);
     setUpdateSpeed(nextSpeed);
     try {
       await updateSettings.mutateAsync({
-        default_start_page: nextStartPage,
+        default_start_page: safeStartPage,
         update_speed: nextSpeed,
+        theme: nextTheme ?? theme,
       });
       setFeedback({ kind: "ok", message: "Preferensi Task Manager disimpan ke SQLite." });
     } catch {
@@ -344,7 +353,7 @@ export function SettingsPage() {
         <div className="grid grid-cols-1 gap-3.5 lg:grid-cols-2">
           {profiles.map((profile) => {
             const isActive = activePcId === profile.id;
-            const online = Boolean(profile.is_online ?? profile.mode === "local");
+            const online = profile.is_online;
             const testInfo = testResults[profile.id];
 
             return (
@@ -521,7 +530,10 @@ export function SettingsPage() {
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => setTheme(item.id)}
+                    onClick={() => {
+                      setTheme(item.id);
+                      void handleSavePreferences(defaultStartPage, updateSpeed, item.id);
+                    }}
                     className={`flex min-h-[44px] items-center justify-center gap-2 rounded-lg border px-3 text-xs font-semibold ${
                       active
                         ? "border-[var(--win-accent)] bg-[var(--win-accent)]/15 text-[var(--win-accent)]"

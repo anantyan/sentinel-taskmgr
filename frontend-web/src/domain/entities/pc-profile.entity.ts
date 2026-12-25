@@ -1,61 +1,54 @@
-export type ConnectionMode = "local" | "direct" | "reverse";
+export type {
+  AppPreferences,
+  ConnectionMode,
+  CreatePcProfileRequest,
+  CreatePcProfileResponse,
+  PcProfile,
+  RotateTokenResponse,
+  TestConnectionResponse,
+  UpdatePcProfileRequest,
+  UpdatePreferencesRequest,
+} from "@/domain/generated";
 
-export interface PcProfile {
-  id: string;
-  name: string;
-  mode: ConnectionMode;
-  endpoint_url: string | null;
-  has_token: boolean;
-  rustdesk_id: string | null;
-  os_label: string | null;
-  cpu_label: string | null;
-  is_default: boolean;
-  is_online?: boolean;
-  created_at: string;
-  updated_at: string;
+export const ALLOWED_START_PAGES = [
+  "/processes",
+  "/performance",
+  "/startup",
+  "/users",
+  "/details",
+  "/services",
+  "/kill-switch",
+  "/settings",
+] as const;
+export type StartPageRoute = (typeof ALLOWED_START_PAGES)[number];
+
+export const ALLOWED_UPDATE_SPEEDS = ["high", "normal", "low", "paused"] as const;
+export type UpdateSpeed = (typeof ALLOWED_UPDATE_SPEEDS)[number];
+
+export const ALLOWED_THEMES = ["dark", "light"] as const;
+export type ThemeMode = (typeof ALLOWED_THEMES)[number];
+
+export function resolveSafeStartPage(raw?: string | null): StartPageRoute {
+  if (raw && (ALLOWED_START_PAGES as readonly string[]).includes(raw)) {
+    return raw as StartPageRoute;
+  }
+  return "/processes";
 }
 
-export interface CreatePcProfileRequest {
-  name: string;
-  mode: "direct" | "reverse";
-  endpoint_url?: string;
-  token?: string;
-  rustdesk_id?: string;
+export function resolveSafeUpdateSpeed(raw?: string | null): UpdateSpeed {
+  const normalized = raw?.toLowerCase();
+  if (normalized && (ALLOWED_UPDATE_SPEEDS as readonly string[]).includes(normalized)) {
+    return normalized as UpdateSpeed;
+  }
+  return "normal";
 }
 
-export interface CreatePcProfileResponse {
-  profile: PcProfile;
-  enrollment_token?: string | null;
-  reverse_command?: string | null;
-}
-
-export interface UpdatePcProfileRequest {
-  name: string;
-  mode: "direct" | "reverse";
-  endpoint_url?: string;
-  token?: string;
-  rustdesk_id?: string;
-}
-
-export interface RotateTokenResponse {
-  profile_id: string;
-  token: string;
-  reverse_command: string;
-}
-
-export interface TestConnectionResponse {
-  ok: boolean;
-  mode: ConnectionMode;
-  latency_ms: number;
-  message: string;
-  remote_hostname?: string | null;
-  os_label?: string | null;
-  cpu_label?: string | null;
-}
-
-export interface AppPreferences {
-  default_start_page: string;
-  update_speed: string;
+export function resolveSafeTheme(raw?: string | null): ThemeMode | null {
+  const normalized = raw?.toLowerCase();
+  if (normalized && (ALLOWED_THEMES as readonly string[]).includes(normalized)) {
+    return normalized as ThemeMode;
+  }
+  return null;
 }
 
 export type OsFamily = "windows" | "linux" | "macos";

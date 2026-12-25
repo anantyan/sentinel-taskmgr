@@ -7,7 +7,7 @@
   },
   "files": {
     "ignoreUnknown": false,
-    "ignore": ["dist", "node_modules", "playwright-report", "test-results"]
+    "ignore": ["dist", "node_modules", "playwright-report", "test-results", "src/domain/generated"]
   },
   "formatter": {
     "enabled": true,

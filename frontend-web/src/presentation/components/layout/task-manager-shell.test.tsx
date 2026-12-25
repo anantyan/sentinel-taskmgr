@@ -1,3 +1,4 @@
+import type { AppPreferences } from "@/domain/entities/pc-profile.entity";
 import { TaskManagerShell } from "@/presentation/components/layout/TaskManagerShell";
 import { useAuthStore } from "@/presentation/stores/auth.store";
 import { useUiStore } from "@/presentation/stores/ui.store";
@@ -11,7 +12,19 @@ import {
   createRouter,
 } from "@tanstack/react-router";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+let mockSettingsData: AppPreferences | undefined;
+const mockUpdateSettingsMutate = vi.fn();
+
+vi.mock("@/application/hooks/use-system", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/application/hooks/use-system")>();
+  return {
+    ...actual,
+    useSettingsQuery: () => ({ data: mockSettingsData, isLoading: false }),
+    useUpdateSettingsMutation: () => ({ mutate: mockUpdateSettingsMutate }),
+  };
+});
 
 async function renderShellAt(initialPath = "/processes") {
   const rootRoute = createRootRoute({
@@ -59,7 +72,11 @@ async function renderShellAt(initialPath = "/processes") {
 describe("TaskManagerShell", () => {
   beforeEach(() => {
     localStorage.clear();
+    mockSettingsData = undefined;
+    mockUpdateSettingsMutate.mockClear();
     useUiStore.getState().setTheme("dark");
+    useUiStore.getState().setDefaultStartPage("/processes");
+    useUiStore.getState().setUpdateSpeed("normal");
     useAuthStore.getState().clearSession();
   });
 
@@ -92,5 +109,30 @@ describe("TaskManagerShell", () => {
     fireEvent.click(themeBtn);
     expect(useUiStore.getState().theme).toBe("light");
     expect(document.documentElement.classList.contains("light")).toBe(true);
+    expect(mockUpdateSettingsMutate).toHaveBeenCalledWith(
+      {
+        default_start_page: "/processes",
+        update_speed: "normal",
+        theme: "light",
+      },
+      expect.objectContaining({ onError: expect.any(Function) }),
+    );
+  });
+
+  it("hydrates persisted updateSpeed and theme from settings query on mount without visiting /settings", async () => {
+    mockSettingsData = {
+      default_start_page: "/performance",
+      update_speed: "low",
+      theme: "light",
+    };
+
+    await renderShellAt("/processes");
+
+    await waitFor(() => {
+      expect(useUiStore.getState().updateSpeed).toBe("low");
+      expect(useUiStore.getState().theme).toBe("light");
+      expect(document.documentElement.classList.contains("light")).toBe(true);
+      expect(localStorage.getItem("sentinel.theme")).toBe("light");
+    });
   });
 });

@@ -1,3 +1,4 @@
+import { hydrateStartPageAndPreferences } from "@/application/hooks/use-system";
 import { queryClient } from "@/application/query-client";
 import { router } from "@/presentation/router";
 import { useAuthStore } from "@/presentation/stores/auth.store";
@@ -16,12 +17,20 @@ function AppRoot() {
 
   useEffect(() => {
     if (!bootstrapped) return;
+    let cancelled = false;
     const currentPath = router.state.location.pathname;
     if (!accessToken && currentPath !== "/auth") {
       void router.navigate({ to: "/auth" });
     } else if (accessToken && currentPath === "/auth") {
-      void router.navigate({ to: "/processes" });
+      void hydrateStartPageAndPreferences().then((target) => {
+        if (!cancelled && router.state.location.pathname === "/auth") {
+          void router.navigate({ to: target });
+        }
+      });
     }
+    return () => {
+      cancelled = true;
+    };
   }, [accessToken, bootstrapped]);
 
   return <RouterProvider router={router} />;

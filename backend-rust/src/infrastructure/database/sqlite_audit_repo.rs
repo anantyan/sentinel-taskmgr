@@ -1,5 +1,5 @@
 use chrono::{DateTime, Utc};
-use sqlx::{Row, SqlitePool};
+use sqlx::{FromRow, SqlitePool};
 use uuid::Uuid;
 
 use crate::domain::entities::watchdog::AuditLogEntry;
@@ -16,10 +16,39 @@ impl SqliteAuditRepository {
     }
 }
 
+#[derive(Debug, FromRow)]
+struct AuditLogRow {
+    id: String,
+    pc_id: String,
+    actor: String,
+    action: String,
+    target: String,
+    outcome: String,
+    detail_json: Option<String>,
+    created_at: String,
+}
+
 fn parse_ts(raw: &str) -> Result<DateTime<Utc>, DomainError> {
     DateTime::parse_from_rfc3339(raw)
         .map(|dt| dt.with_timezone(&Utc))
         .map_err(|e| DomainError::Database(format!("Invalid RFC3339 timestamp: {e}")))
+}
+
+impl TryFrom<AuditLogRow> for AuditLogEntry {
+    type Error = DomainError;
+
+    fn try_from(r: AuditLogRow) -> Result<Self, Self::Error> {
+        Ok(Self {
+            id: r.id,
+            pc_id: r.pc_id,
+            actor: r.actor,
+            action: r.action,
+            target: r.target,
+            outcome: r.outcome,
+            detail_json: r.detail_json,
+            created_at: parse_ts(r.created_at.as_str())?,
+        })
+    }
 }
 
 impl AuditRepository for SqliteAuditRepository {
@@ -61,7 +90,7 @@ impl AuditRepository for SqliteAuditRepository {
     ) -> BoxFuture<'a, Result<Vec<AuditLogEntry>, DomainError>> {
         Box::pin(async move {
             let capped = limit.clamp(1, 500);
-            let rows = sqlx::query(
+            let rows = sqlx::query_as::<_, AuditLogRow>(
                 "SELECT id, pc_id, actor, action, target, outcome, detail_json, created_at
                  FROM audit_logs
                  WHERE pc_id = ?
@@ -74,20 +103,7 @@ impl AuditRepository for SqliteAuditRepository {
             .await
             .map_err(|e| DomainError::Database(e.to_string()))?;
 
-            rows.iter()
-                .map(|r| {
-                    Ok(AuditLogEntry {
-                        id: r.get("id"),
-                        pc_id: r.get("pc_id"),
-                        actor: r.get("actor"),
-                        action: r.get("action"),
-                        target: r.get("target"),
-                        outcome: r.get("outcome"),
-                        detail_json: r.get("detail_json"),
-                        created_at: parse_ts(r.get::<String, _>("created_at").as_str())?,
-                    })
-                })
-                .collect()
+            rows.into_iter().map(AuditLogEntry::try_from).collect()
         })
     }
 }

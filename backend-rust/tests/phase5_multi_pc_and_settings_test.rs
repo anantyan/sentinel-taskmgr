@@ -363,7 +363,24 @@ async fn test_phase5_profiles_encryption_settings_and_change_pin() {
         "Remote Intel Core i7"
     );
 
-    // 5. App Settings persistence
+    // 5. App Settings defaults, persistence, backward-compatible omit, and validation
+    let default_settings = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/settings")
+                .header(header::AUTHORIZATION, format!("Bearer {access_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(default_settings.status(), StatusCode::OK);
+    let default_json = read_json(default_settings).await;
+    assert_eq!(default_json["default_start_page"], "/processes");
+    assert_eq!(default_json["update_speed"], "normal");
+    assert_eq!(default_json["theme"], "dark");
+
     let put_settings = app
         .clone()
         .oneshot(
@@ -373,8 +390,12 @@ async fn test_phase5_profiles_encryption_settings_and_change_pin() {
                 .header(header::AUTHORIZATION, format!("Bearer {access_token}"))
                 .header(header::CONTENT_TYPE, "application/json")
                 .body(Body::from(
-                    json!({ "default_start_page": "/performance", "update_speed": "high" })
-                        .to_string(),
+                    json!({
+                        "default_start_page": "/performance",
+                        "update_speed": "high",
+                        "theme": "light"
+                    })
+                    .to_string(),
                 ))
                 .unwrap(),
         )
@@ -397,6 +418,50 @@ async fn test_phase5_profiles_encryption_settings_and_change_pin() {
     let settings_json = read_json(get_settings).await;
     assert_eq!(settings_json["default_start_page"], "/performance");
     assert_eq!(settings_json["update_speed"], "high");
+    assert_eq!(settings_json["theme"], "light");
+
+    // Backward-compatible PUT omitting `theme` preserves previously saved theme ("light")
+    let put_without_theme = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri("/api/v1/settings")
+                .header(header::AUTHORIZATION, format!("Bearer {access_token}"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({ "default_start_page": "/services", "update_speed": "low" }).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(put_without_theme.status(), StatusCode::OK);
+    let preserved_json = read_json(put_without_theme).await;
+    assert_eq!(preserved_json["default_start_page"], "/services");
+    assert_eq!(preserved_json["update_speed"], "low");
+    assert_eq!(preserved_json["theme"], "light");
+
+    for bad_body in [
+        json!({ "default_start_page": "/invalid", "update_speed": "normal", "theme": "dark" }),
+        json!({ "default_start_page": "/processes", "update_speed": "turbo", "theme": "dark" }),
+        json!({ "default_start_page": "/processes", "update_speed": "normal", "theme": "oled" }),
+    ] {
+        let bad_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("PUT")
+                    .uri("/api/v1/settings")
+                    .header(header::AUTHORIZATION, format!("Bearer {access_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(bad_body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(bad_resp.status(), StatusCode::BAD_REQUEST, "payload: {bad_body}");
+    }
 
     // 6. Change PIN flow (wrong current -> 401; valid change -> old fails, new works)
     let bad_pin_change = app

@@ -1,5 +1,5 @@
 use chrono::{DateTime, Utc};
-use sqlx::{Row, SqlitePool};
+use sqlx::{FromRow, SqlitePool};
 
 use crate::domain::entities::pc_profile::{
     AppPreferences, ConnectionMode, PcProfile, PcProfileSecretRecord,
@@ -17,46 +17,102 @@ impl SqlitePcProfileRepository {
     }
 }
 
+#[derive(Debug, FromRow)]
+struct PcProfileRow {
+    id: String,
+    name: String,
+    mode: String,
+    endpoint_url: Option<String>,
+    encrypted_token: Option<String>,
+    rustdesk_id: Option<String>,
+    os_label: Option<String>,
+    cpu_label: Option<String>,
+    is_default: i64,
+    created_at: String,
+    updated_at: String,
+}
+
+#[derive(Debug, FromRow)]
+struct PcProfileSecretRow {
+    id: String,
+    name: String,
+    mode: String,
+    endpoint_url: Option<String>,
+    encrypted_token: Option<String>,
+    token_blind_index: Option<String>,
+    rustdesk_id: Option<String>,
+    os_label: Option<String>,
+    cpu_label: Option<String>,
+    is_default: i64,
+    created_at: String,
+    updated_at: String,
+}
+
+#[derive(Debug, FromRow)]
+struct AppSettingRow {
+    key: String,
+    value: String,
+}
+
 fn parse_ts(raw: &str) -> Result<DateTime<Utc>, DomainError> {
     DateTime::parse_from_rfc3339(raw)
         .map(|dt| dt.with_timezone(&Utc))
         .map_err(|e| DomainError::Database(format!("Invalid RFC3339 timestamp: {e}")))
 }
 
-fn map_row(r: &sqlx::sqlite::SqliteRow) -> Result<PcProfile, DomainError> {
-    let encrypted_token: Option<String> = r.get("encrypted_token");
-    let mode = ConnectionMode::from_db(r.get::<String, _>("mode").as_str());
-    Ok(PcProfile {
-        id: r.get("id"),
-        name: r.get("name"),
-        mode,
-        endpoint_url: r.get("endpoint_url"),
-        has_token: encrypted_token.is_some(),
-        rustdesk_id: r.get("rustdesk_id"),
-        os_label: r.get("os_label"),
-        cpu_label: r.get("cpu_label"),
-        is_default: r.get::<i64, _>("is_default") != 0,
-        is_online: mode == ConnectionMode::Local,
-        created_at: parse_ts(r.get::<String, _>("created_at").as_str())?,
-        updated_at: parse_ts(r.get::<String, _>("updated_at").as_str())?,
-    })
+impl TryFrom<PcProfileRow> for PcProfile {
+    type Error = DomainError;
+
+    fn try_from(r: PcProfileRow) -> Result<Self, Self::Error> {
+        let mode = ConnectionMode::from_db(r.mode.as_str());
+        Ok(Self {
+            id: r.id,
+            name: r.name,
+            mode,
+            endpoint_url: r.endpoint_url,
+            has_token: r.encrypted_token.is_some(),
+            rustdesk_id: r.rustdesk_id,
+            os_label: r.os_label,
+            cpu_label: r.cpu_label,
+            is_default: r.is_default != 0,
+            is_online: mode == ConnectionMode::Local,
+            created_at: parse_ts(r.created_at.as_str())?,
+            updated_at: parse_ts(r.updated_at.as_str())?,
+        })
+    }
 }
 
-fn map_secret_row(r: &sqlx::sqlite::SqliteRow) -> Result<PcProfileSecretRecord, DomainError> {
-    let encrypted_token: Option<String> = r.get("encrypted_token");
-    let token_blind_index: Option<String> = r.get("token_blind_index");
-    let profile = map_row(r)?;
-    Ok(PcProfileSecretRecord {
-        profile,
-        encrypted_token,
-        token_blind_index,
-    })
+impl TryFrom<PcProfileSecretRow> for PcProfileSecretRecord {
+    type Error = DomainError;
+
+    fn try_from(r: PcProfileSecretRow) -> Result<Self, Self::Error> {
+        let mode = ConnectionMode::from_db(r.mode.as_str());
+        let has_token = r.encrypted_token.is_some();
+        Ok(Self {
+            profile: PcProfile {
+                id: r.id,
+                name: r.name,
+                mode,
+                endpoint_url: r.endpoint_url,
+                has_token,
+                rustdesk_id: r.rustdesk_id,
+                os_label: r.os_label,
+                cpu_label: r.cpu_label,
+                is_default: r.is_default != 0,
+                is_online: mode == ConnectionMode::Local,
+                created_at: parse_ts(r.created_at.as_str())?,
+                updated_at: parse_ts(r.updated_at.as_str())?,
+            },
+            encrypted_token: r.encrypted_token,
+            token_blind_index: r.token_blind_index,
+        })
+    }
 }
 
 impl PcProfileRepository for SqlitePcProfileRepository {
     fn list_profiles(&self) -> BoxFuture<'_, Result<Vec<PcProfile>, DomainError>> {
         Box::pin(async move {
-            let rows = sqlx::query(
+            let rows = sqlx::query_as::<_, PcProfileRow>(
                 "SELECT id, name, mode, endpoint_url, encrypted_token, rustdesk_id, os_label, cpu_label, is_default, created_at, updated_at
                  FROM pc_profiles
                  ORDER BY is_default DESC, created_at ASC",
@@ -65,7 +121,7 @@ impl PcProfileRepository for SqlitePcProfileRepository {
             .await
             .map_err(|e| DomainError::Database(e.to_string()))?;
 
-            rows.iter().map(map_row).collect()
+            rows.into_iter().map(PcProfile::try_from).collect()
         })
     }
 
@@ -77,10 +133,12 @@ impl PcProfileRepository for SqlitePcProfileRepository {
     ) -> BoxFuture<'_, Result<PcProfile, DomainError>> {
         Box::pin(async move {
             let now = Utc::now().to_rfc3339();
-            let existing = sqlx::query("SELECT id FROM pc_profiles WHERE id = 'local'")
-                .fetch_optional(&self.pool)
-                .await
-                .map_err(|e| DomainError::Database(e.to_string()))?;
+            let existing = sqlx::query_scalar::<_, String>(
+                "SELECT id FROM pc_profiles WHERE id = 'local'",
+            )
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|e| DomainError::Database(e.to_string()))?;
 
             if existing.is_some() {
                 sqlx::query(
@@ -107,7 +165,7 @@ impl PcProfileRepository for SqlitePcProfileRepository {
                 .map_err(|e| DomainError::Database(e.to_string()))?;
             }
 
-            let row = sqlx::query(
+            let row = sqlx::query_as::<_, PcProfileRow>(
                 "SELECT id, name, mode, endpoint_url, encrypted_token, rustdesk_id, os_label, cpu_label, is_default, created_at, updated_at
                  FROM pc_profiles WHERE id = 'local'",
             )
@@ -115,7 +173,7 @@ impl PcProfileRepository for SqlitePcProfileRepository {
             .await
             .map_err(|e| DomainError::Database(e.to_string()))?;
 
-            map_row(&row)
+            PcProfile::try_from(row)
         })
     }
 
@@ -124,7 +182,7 @@ impl PcProfileRepository for SqlitePcProfileRepository {
         id: &'a str,
     ) -> BoxFuture<'a, Result<Option<PcProfileSecretRecord>, DomainError>> {
         Box::pin(async move {
-            let row = sqlx::query(
+            let row = sqlx::query_as::<_, PcProfileSecretRow>(
                 "SELECT id, name, mode, endpoint_url, encrypted_token, token_blind_index, rustdesk_id, os_label, cpu_label, is_default, created_at, updated_at
                  FROM pc_profiles WHERE id = ?",
             )
@@ -133,7 +191,7 @@ impl PcProfileRepository for SqlitePcProfileRepository {
             .await
             .map_err(|e| DomainError::Database(e.to_string()))?;
 
-            row.as_ref().map(map_secret_row).transpose()
+            row.map(PcProfileSecretRecord::try_from).transpose()
         })
     }
 
@@ -142,7 +200,7 @@ impl PcProfileRepository for SqlitePcProfileRepository {
         blind_index: &'a str,
     ) -> BoxFuture<'a, Result<Option<PcProfileSecretRecord>, DomainError>> {
         Box::pin(async move {
-            let row = sqlx::query(
+            let row = sqlx::query_as::<_, PcProfileSecretRow>(
                 "SELECT id, name, mode, endpoint_url, encrypted_token, token_blind_index, rustdesk_id, os_label, cpu_label, is_default, created_at, updated_at
                  FROM pc_profiles WHERE token_blind_index = ?",
             )
@@ -151,7 +209,7 @@ impl PcProfileRepository for SqlitePcProfileRepository {
             .await
             .map_err(|e| DomainError::Database(e.to_string()))?;
 
-            row.as_ref().map(map_secret_row).transpose()
+            row.map(PcProfileSecretRecord::try_from).transpose()
         })
     }
 
@@ -238,7 +296,7 @@ impl PcProfileRepository for SqlitePcProfileRepository {
             .await
             .map_err(|e| DomainError::Database(e.to_string()))?;
 
-            let row = sqlx::query(
+            let row = sqlx::query_as::<_, PcProfileRow>(
                 "SELECT id, name, mode, endpoint_url, encrypted_token, rustdesk_id, os_label, cpu_label, is_default, created_at, updated_at
                  FROM pc_profiles WHERE id = ?",
             )
@@ -247,7 +305,7 @@ impl PcProfileRepository for SqlitePcProfileRepository {
             .await
             .map_err(|e| DomainError::Database(e.to_string()))?;
 
-            map_row(&row)
+            PcProfile::try_from(row)
         })
     }
 
@@ -298,8 +356,8 @@ impl PcProfileRepository for SqlitePcProfileRepository {
 
     fn get_preferences(&self) -> BoxFuture<'_, Result<AppPreferences, DomainError>> {
         Box::pin(async move {
-            let rows = sqlx::query(
-                "SELECT key, value FROM app_settings WHERE key IN ('default_start_page', 'update_speed')",
+            let rows = sqlx::query_as::<_, AppSettingRow>(
+                "SELECT key, value FROM app_settings WHERE key IN ('default_start_page', 'update_speed', 'theme')",
             )
             .fetch_all(&self.pool)
             .await
@@ -307,11 +365,10 @@ impl PcProfileRepository for SqlitePcProfileRepository {
 
             let mut prefs = AppPreferences::default();
             for row in rows {
-                let key: String = row.get("key");
-                let val: String = row.get("value");
-                match key.as_str() {
-                    "default_start_page" => prefs.default_start_page = val,
-                    "update_speed" => prefs.update_speed = val,
+                match row.key.as_str() {
+                    "default_start_page" => prefs.default_start_page = row.value,
+                    "update_speed" => prefs.update_speed = row.value,
+                    "theme" => prefs.theme = row.value,
                     _ => {}
                 }
             }
@@ -328,6 +385,7 @@ impl PcProfileRepository for SqlitePcProfileRepository {
             for (k, v) in [
                 ("default_start_page", prefs.default_start_page.as_str()),
                 ("update_speed", prefs.update_speed.as_str()),
+                ("theme", prefs.theme.as_str()),
             ] {
                 sqlx::query(
                     "INSERT INTO app_settings (key, value, updated_at)

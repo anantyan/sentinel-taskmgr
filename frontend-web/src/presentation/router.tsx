@@ -1,4 +1,5 @@
 import { bootstrapAuthSession } from "@/application/hooks/use-auth";
+import { hydrateStartPageAndPreferences } from "@/application/hooks/use-system";
 import { TaskManagerShell } from "@/presentation/components/layout/TaskManagerShell";
 import { AuthPage } from "@/presentation/pages/AuthPage";
 import { DetailsPage } from "@/presentation/pages/DetailsPage";
@@ -28,7 +29,8 @@ const authRoute = createRoute({
   beforeLoad: async () => {
     const ok = await bootstrapAuthSession();
     if (ok && useAuthStore.getState().accessToken) {
-      throw redirect({ to: "/processes" });
+      const target = await hydrateStartPageAndPreferences();
+      throw redirect({ to: target });
     }
   },
   component: AuthPage,
@@ -53,8 +55,9 @@ const protectedLayoutRoute = createRoute({
 const indexRoute = createRoute({
   getParentRoute: () => protectedLayoutRoute,
   path: "/",
-  beforeLoad: () => {
-    throw redirect({ to: "/processes" });
+  beforeLoad: async () => {
+    const target = await hydrateStartPageAndPreferences();
+    throw redirect({ to: target });
   },
 });
 

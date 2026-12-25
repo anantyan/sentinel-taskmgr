@@ -27,3 +27,13 @@ keys.json
 *.log
 .DS_Store
 Thumbs.db
+
+# Local knowledge graph & internal agent/spec docs (never push to GitHub)
+graphify-out/
+AGENT.md
+AGENTS.md
+CLAUDE.md
+GEMINI.md
+DESIGN.md
+IMPLEMENTATION.md
+PRD*.md

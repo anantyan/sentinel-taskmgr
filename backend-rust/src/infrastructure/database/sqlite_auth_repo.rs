@@ -1,5 +1,5 @@
 use chrono::{DateTime, Utc};
-use sqlx::{Row, SqlitePool};
+use sqlx::{FromRow, SqlitePool};
 
 use crate::domain::entities::auth::{AdminUser, RefreshTokenRecord};
 use crate::domain::errors::DomainError;
@@ -15,20 +15,69 @@ impl SqliteAuthRepository {
     }
 }
 
+#[derive(Debug, FromRow)]
+struct AdminUserRow {
+    id: String,
+    username: String,
+    password_hash: String,
+    pin_hash: String,
+    created_at: String,
+    updated_at: String,
+}
+
+#[derive(Debug, FromRow)]
+struct RefreshTokenRow {
+    jti: String,
+    user_id: String,
+    family_id: String,
+    revoked: i64,
+    expires_at: String,
+    created_at: String,
+}
+
 fn parse_ts(raw: &str) -> Result<DateTime<Utc>, DomainError> {
     DateTime::parse_from_rfc3339(raw)
         .map(|dt| dt.with_timezone(&Utc))
         .map_err(|e| DomainError::Database(format!("Invalid RFC3339 timestamp: {e}")))
 }
 
+impl TryFrom<AdminUserRow> for AdminUser {
+    type Error = DomainError;
+
+    fn try_from(r: AdminUserRow) -> Result<Self, Self::Error> {
+        Ok(Self {
+            id: r.id,
+            username: r.username,
+            password_hash: r.password_hash,
+            pin_hash: r.pin_hash,
+            created_at: parse_ts(r.created_at.as_str())?,
+            updated_at: parse_ts(r.updated_at.as_str())?,
+        })
+    }
+}
+
+impl TryFrom<RefreshTokenRow> for RefreshTokenRecord {
+    type Error = DomainError;
+
+    fn try_from(r: RefreshTokenRow) -> Result<Self, Self::Error> {
+        Ok(Self {
+            jti: r.jti,
+            user_id: r.user_id,
+            family_id: r.family_id,
+            revoked: r.revoked != 0,
+            expires_at: parse_ts(r.expires_at.as_str())?,
+            created_at: parse_ts(r.created_at.as_str())?,
+        })
+    }
+}
+
 impl AuthRepository for SqliteAuthRepository {
     fn count_users(&self) -> BoxFuture<'_, Result<i64, DomainError>> {
         Box::pin(async move {
-            let row = sqlx::query("SELECT COUNT(*) AS cnt FROM admin_users")
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM admin_users")
                 .fetch_one(&self.pool)
                 .await
-                .map_err(|e| DomainError::Database(e.to_string()))?;
-            Ok(row.get::<i64, _>("cnt"))
+                .map_err(|e| DomainError::Database(e.to_string()))
         })
     }
 
@@ -37,7 +86,7 @@ impl AuthRepository for SqliteAuthRepository {
         username: &'a str,
     ) -> BoxFuture<'a, Result<Option<AdminUser>, DomainError>> {
         Box::pin(async move {
-            let row = sqlx::query(
+            let row = sqlx::query_as::<_, AdminUserRow>(
                 "SELECT id, username, password_hash, pin_hash, created_at, updated_at
                  FROM admin_users WHERE lower(username) = lower(?)",
             )
@@ -46,17 +95,7 @@ impl AuthRepository for SqliteAuthRepository {
             .await
             .map_err(|e| DomainError::Database(e.to_string()))?;
 
-            match row {
-                Some(r) => Ok(Some(AdminUser {
-                    id: r.get("id"),
-                    username: r.get("username"),
-                    password_hash: r.get("password_hash"),
-                    pin_hash: r.get("pin_hash"),
-                    created_at: parse_ts(r.get::<String, _>("created_at").as_str())?,
-                    updated_at: parse_ts(r.get::<String, _>("updated_at").as_str())?,
-                })),
-                None => Ok(None),
-            }
+            row.map(AdminUser::try_from).transpose()
         })
     }
 
@@ -65,7 +104,7 @@ impl AuthRepository for SqliteAuthRepository {
         id: &'a str,
     ) -> BoxFuture<'a, Result<Option<AdminUser>, DomainError>> {
         Box::pin(async move {
-            let row = sqlx::query(
+            let row = sqlx::query_as::<_, AdminUserRow>(
                 "SELECT id, username, password_hash, pin_hash, created_at, updated_at
                  FROM admin_users WHERE id = ?",
             )
@@ -74,17 +113,7 @@ impl AuthRepository for SqliteAuthRepository {
             .await
             .map_err(|e| DomainError::Database(e.to_string()))?;
 
-            match row {
-                Some(r) => Ok(Some(AdminUser {
-                    id: r.get("id"),
-                    username: r.get("username"),
-                    password_hash: r.get("password_hash"),
-                    pin_hash: r.get("pin_hash"),
-                    created_at: parse_ts(r.get::<String, _>("created_at").as_str())?,
-                    updated_at: parse_ts(r.get::<String, _>("updated_at").as_str())?,
-                })),
-                None => Ok(None),
-            }
+            row.map(AdminUser::try_from).transpose()
         })
     }
 
@@ -156,7 +185,7 @@ impl AuthRepository for SqliteAuthRepository {
         jti: &'a str,
     ) -> BoxFuture<'a, Result<Option<RefreshTokenRecord>, DomainError>> {
         Box::pin(async move {
-            let row = sqlx::query(
+            let row = sqlx::query_as::<_, RefreshTokenRow>(
                 "SELECT jti, user_id, family_id, revoked, expires_at, created_at
                  FROM refresh_tokens WHERE jti = ?",
             )
@@ -165,17 +194,7 @@ impl AuthRepository for SqliteAuthRepository {
             .await
             .map_err(|e| DomainError::Database(e.to_string()))?;
 
-            match row {
-                Some(r) => Ok(Some(RefreshTokenRecord {
-                    jti: r.get("jti"),
-                    user_id: r.get("user_id"),
-                    family_id: r.get("family_id"),
-                    revoked: r.get::<i64, _>("revoked") != 0,
-                    expires_at: parse_ts(r.get::<String, _>("expires_at").as_str())?,
-                    created_at: parse_ts(r.get::<String, _>("created_at").as_str())?,
-                })),
-                None => Ok(None),
-            }
+            row.map(RefreshTokenRecord::try_from).transpose()
         })
     }
 

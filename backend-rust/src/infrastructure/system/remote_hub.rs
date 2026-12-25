@@ -11,7 +11,9 @@ use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message as WsClientMsg;
 use uuid::Uuid;
 
+use crate::application::ports::node_port::NodePort;
 use crate::domain::entities::pc_profile::{ConnectionMode, TestConnectionResponse};
+use crate::domain::repositories::BoxFuture;
 use crate::domain::entities::system::HostOverview;
 use crate::domain::entities::telemetry::{
     PerfHistoryPoint, TelemetryFrame, TelemetrySnapshotPayload, TerminateProcessRequest,
@@ -466,6 +468,47 @@ impl RemoteNodeHub {
         }
 
         Ok(val)
+    }
+}
+
+impl NodePort for RemoteNodeHub {
+    fn is_reverse_online(&self, pc_id: &str) -> bool {
+        RemoteNodeHub::is_reverse_online(self, pc_id)
+    }
+
+    fn get_reverse_cpu_label(&self, pc_id: &str) -> Option<String> {
+        self.get_reverse_snapshot(pc_id)
+            .map(|s| s.snapshot.cpu.brand)
+    }
+
+    fn test_direct_endpoint<'a>(
+        &'a self,
+        endpoint_url: &'a str,
+        bearer_token: Option<&'a str>,
+    ) -> BoxFuture<'a, TestConnectionResponse> {
+        Box::pin(async move {
+            RemoteNodeHub::test_direct_endpoint(self, endpoint_url, bearer_token).await
+        })
+    }
+
+    fn test_local_host(&self) -> BoxFuture<'_, Result<TestConnectionResponse, DomainError>> {
+        Box::pin(async move {
+            let ov = tokio::task::spawn_blocking(local_probe::collect_host_overview)
+                .await
+                .map_err(|e| DomainError::Internal(format!("Host probe panicked: {e}")))?;
+            Ok(TestConnectionResponse {
+                ok: true,
+                mode: ConnectionMode::Local,
+                latency_ms: 0,
+                message: format!(
+                    "Host lokal '{}' aktif ({} core)",
+                    ov.hostname, ov.logical_processors
+                ),
+                remote_hostname: Some(ov.hostname),
+                os_label: Some(format!("{} {}", ov.os_name, ov.os_version)),
+                cpu_label: Some(ov.cpu_brand),
+            })
+        })
     }
 }
 

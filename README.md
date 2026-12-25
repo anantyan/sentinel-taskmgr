@@ -1,125 +1,251 @@
-# Sentinel Task Manager (`sentinel-taskmgr`)
+<div align="center">
 
-[![CI — Unit & Integration Tests](https://github.com/anantyan/sentinel-taskmgr/actions/workflows/ci-multi-os.yml/badge.svg)](https://github.com/anantyan/sentinel-taskmgr/actions/workflows/ci-multi-os.yml)
+# Sentinel Task Manager
 
-Self-hosted **Multi-OS Remote Task Manager** (**Windows 10/11 & Server 2016–2025 + Linux `systemd` + macOS `launchd`**) & **24/7 Kill-Switch Watchdog Engine**, engineered as a single unified Rust Axum binary serving a static **Ultra-Low Browser RAM React 19** workspace—usable from Desktop browsers or an Android phone over **Wi-Fi LAN** and **Tailscale** (+ optional `rustdesk://` GUI launcher).
+**Self-hosted multi-OS remote Task Manager & 24/7 Kill-Switch Watchdog engine.**<br>
+A single unified Rust + Axum binary serving a low-RAM React 19 desktop & mobile workspace<br>
+over **Wi-Fi LAN** and **Tailscale**, with optional `rustdesk://` GUI launch.
+
+<p>
+  <img alt="Rust Axum 0.8" src="https://img.shields.io/badge/Rust-Axum%200.8%20%2B%20SQLx%200.8-b7410e?style=flat-square&logo=rust">
+  <img alt="React 19 Vite" src="https://img.shields.io/badge/React%2019-Vite%20%2B%20Tailwind%204-2563eb?style=flat-square&logo=react&logoColor=white">
+  <img alt="SQLite WAL" src="https://img.shields.io/badge/SQLite-WAL%20%2B%20FromRow-0f766e?style=flat-square&logo=sqlite&logoColor=white">
+  <img alt="Cross-OS" src="https://img.shields.io/badge/OS-Windows%20%7C%20Linux%20%7C%20macOS-334155?style=flat-square">
+  <br>
+  <a href="https://github.com/anantyan/sentinel-taskmgr/actions/workflows/ci-multi-os.yml"><img alt="CI Multi-OS" src="https://github.com/anantyan/sentinel-taskmgr/actions/workflows/ci-multi-os.yml/badge.svg"></a>
+</p>
+
+<p>
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="#system-design--clean-architecture">System design</a> ·
+  <a href="#modules">Modules</a> ·
+  <a href="#multi-os-capabilities">Multi-OS</a> ·
+  <a href="#installation">Installation</a> ·
+  <a href="#security-model">Security</a> ·
+  <a href="#verification">Verification</a>
+</p>
+
+</div>
 
 ---
 
-## Architecture Overview
+## Screenshots
 
-```text
-  [ Desktop Browser / Android Chrome (LAN or Tailscale HTTPS) ]
-                               │
-                               ▼ HTTPS / WSS / HTTP
-  ┌─────────────────────────────────────────────────────────────────────┐
-  │            sentinel-taskmgr.exe (Pure Rust + Axum Binary)           │
-  │                                                                     │
-  │  Layer 4 (Presentation) : Axum REST/WS + Ed25519 JWT + Static SPA   │
-  │  Layer 2 (Application)  : Auth, PIN Safety Lock, Watchdog UseCases  │
-  │  Layer 1 (Domain)       : Entities, Ports, Anti-BSOD Hard Whitelist │
-  │  Layer 3 (Infrastructure): SQLite WAL (SQLx), AES-256-GCM, Argon2id │
-  │                           Win32 Probe / sysinfo / Process Control   │
-  │                           RemoteNodeHub (Direct Pull + Reverse WS)  │
-  └─────────────────────────────────────────────────────────────────────┘
-            ▲ Outbound Reverse WS (`--agent-connect`) or ▼ Direct Pull
-  ┌─────────────────────────────────────────────────────────────────────┐
-  │            Secondary / Remote Windows PC (`sentinel-taskmgr.exe`)   │
-  └─────────────────────────────────────────────────────────────────────┘
+| Processes (Mica Dark · Live Heatmap) | Performance (12-Core Logical Sparklines) |
+| :---: | :---: |
+| ![Processes tab in Mica Dark theme showing 331 live grouped processes and resource heatmaps](docs/images/processes-dark.png) | ![Performance tab in Mica Dark theme showing 12 logical processor sparklines, RAM, Disk, Wi-Fi, and GPU](docs/images/performance-dark.png) |
+
+| Kill Switch & 24/7 Watchdog Engine | Settings & Multi-PC Profiles (Mica Light) |
+| :---: | :---: |
+| ![Kill Switch tab showing active watchdog rules, protected whitelist, and emergency relief panel](docs/images/kill-switch-dark.png) | ![Settings tab in Mica Light theme showing local PC profile, SQLite-synced preferences, and Action PIN controls](docs/images/settings-light.png) |
+
+---
+
+## Highlights
+
+<table>
+  <tr>
+    <td width="25%" valign="top">
+      <h3>🦀 Single Unified Binary</h3>
+      Pure Rust (<code>Axum 0.8</code>, <code>Tokio</code>, <code>SQLx 0.8</code> SQLite WAL, <code>sysinfo</code>) bundling the compiled React 19 SPA with zero external runtime dependencies.
+    </td>
+    <td width="25%" valign="top">
+      <h3>⚡ Real-Time Streaming</h3>
+      WebSocket telemetry with live update speed throttling (<code>High 0.5s</code>, <code>Normal 1s</code>, <code>Low 2s</code>, <code>Paused</code>), virtualized tables, and 60fps canvas sparklines.
+    </td>
+    <td width="25%" valign="top">
+      <h3>🛡️ Graduated Kill Switch</h3>
+      Autonomous watchdog rules (<code>Alert</code> → <code>Throttle</code> → <code>Suspend</code> → <code>Kill Tree</code>) with an Anti-BSOD core process &amp; service whitelist.
+    </td>
+    <td width="25%" valign="top">
+      <h3>🌐 NAT-Safe Multi-PC</h3>
+      Manage your local host plus remote Windows, Linux, or macOS machines via <b>Direct Pull</b> or outbound <b>Reverse WebSocket Agent</b> (<code>--agent-connect</code>).
+    </td>
+  </tr>
+</table>
+
+---
+
+## System Design & Clean Architecture
+
+Both backend and frontend follow strict layered boundaries with shared DTO contracts generated deterministically from Rust via **`ts-rs`**:
+
+```mermaid
+flowchart LR
+  subgraph Client["Frontend SPA (React 19 + Vite + Tailwind v4)"]
+    UI["Presentation<br/>8 Routes, TanStack Router/Virtual, Zustand v5"]
+    Hooks["Application<br/>TanStack Query v5, WS Telemetry Stream"]
+    GenTS["Domain<br/>ts-rs Generated DTOs & Allowlist Guards"]
+    UI --> Hooks --> GenTS
+  end
+
+  subgraph Server["sentinel-taskmgr (Pure Rust + Axum 0.8)"]
+    Pres["Presentation<br/>Thin HTTP/WS Handlers & Ed25519 JWT Guard"]
+    App["Application<br/>Auth, Profile & Settings Use Cases + Ports"]
+    Dom["Domain<br/>Entities, Errors, Anti-BSOD Hard Whitelist"]
+    Infra["Infrastructure<br/>SQLx FromRow (SQLite WAL), AES-256-GCM,<br/>OS Probes & RemoteNodeHub"]
+    Pres --> App --> Dom
+    Infra -.-> App
+  end
+
+  Agent["Remote PC Agent<br/>--agent-connect (Outbound WS)"]
+
+  Client -- "HTTP REST / WebSocket" --> Pres
+  Agent -- "Reverse WS + Token Auth" --> Pres
 ```
 
-### Tech Stack
-- **Backend & Agent**: Pure Rust (`Axum 0.8`, `Tokio`, `SQLx` SQLite WAL, `sysinfo`, `windows-sys`, `reqwest` + `tokio-tungstenite` via Windows `native-tls`) — compiles cleanly on `x86_64-pc-windows-gnu` with zero MSVC/`ring` dependencies.
-- **Cryptography**: `Argon2id` (`m=65536, t=3, p=4`), `AES-256-GCM` with AAD, `HMAC-SHA256` blind indexing, pure-Rust `Ed25519` (`EdDSA`) asymmetric JWT + `HttpOnly` refresh cookie + 5-minute Action PIN lock.
-- **Frontend**: `React 19`, `Vite 6`, `TypeScript` (Strict), `Tailwind CSS v4`, `TanStack Router`, `TanStack Query v5`, `TanStack Virtual`, `Zustand v5`, `React Hook Form`, `Zod`, `@phosphor-icons/react`, self-hosted `@fontsource-variable` fonts.
-- **QA & Clinical Verification (4-Layer Suite)**:
-  - Layer 1: Live OS Kernel Child-Process Lifecycle + Live Reverse WebSocket Agent <-> Hub 8-tab loopback (`cargo test`)
-  - Layer 2: Cross-OS Pure-Rust Parsers, Windows Variant Classifier, Capabilities & Hard-Whitelist policies
-  - Layer 3: Multi-OS Playwright E2E + Responsive Geometry (`1440×900` & `390×844`) + CDP V8 JS Heap Audit
-  - Layer 4: GitHub Actions CI ([ci-multi-os.yml](.github/workflows/ci-multi-os.yml)) — Frontend Unit Tests (`Vitest` + `Biome` + `tsc`) + Multi-OS Rust Unit & Integration Tests (`windows-latest`, `ubuntu-latest`, `macos-latest`)
+### Layer Responsibilities
+
+- **`backend-rust/src/domain/`**: Core entities (`pc_profile`, `auth`, `telemetry`, `watchdog`, `win32_control`), repository traits, domain errors, and `hard_whitelist` safety policies — zero HTTP or database imports.
+- **`backend-rust/src/application/`**: Ports (`CryptoPort`, `JwtPort`, `NodePort`) and focused use-case modules (`auth_use_cases.rs`, `profile_use_cases.rs`, `settings_use_cases.rs`).
+- **`backend-rust/src/infrastructure/`**: Typed `#[derive(sqlx::FromRow)]` SQLite WAL repositories (`sqlite_pc_repo.rs`, `sqlite_auth_repo.rs`, `sqlite_watchdog_repo.rs`, `sqlite_audit_repo.rs`), `AES-256-GCM` + `HMAC-SHA256` blind indexing, `Ed25519` JWT, cross-OS probes, and `RemoteNodeHub`.
+- **`backend-rust/src/presentation/`**: Thin Axum route adapters, JWT / Action PIN extractors, WebSocket handlers, and static SPA fallback.
+- **Cross-Language DTO Parity (`ts-rs`)**: `cargo test` runs `export_ts_bindings` to keep `frontend-web/src/domain/generated/` strictly synchronized with Rust structs (`ConnectionMode`, `PcProfile`, `AppPreferences`, `UpdatePreferencesRequest`, profile request/response payloads).
 
 ---
 
-## Multi-OS Support & Adaptive Capabilities (`HostCapabilities`)
+## Modules
+
+| # | Route | Purpose |
+| :--- | :--- | :--- |
+| 1 | `/processes` | Grouped (`Apps` / `Background` / `System`) or flat tree, live CPU/RAM/Disk/Network/GPU heatmap, search, sort, `End task` / `End tree`. |
+| 2 | `/performance` | Canvas sparklines for CPU (overall & per-core), Memory (+ **Trim Working Sets**), Disk, Network (RX/TX), and GPU. |
+| 3 | `/startup` | Inspect and toggle startup items (`HKCU`/`HKLM`, XDG/systemd, or `LaunchAgents`). |
+| 4 | `/users` | Active OS user sessions and per-user resource rollup. |
+| 5 | `/details` | Flat PID table with Priority, CPU Affinity bitmask, Efficiency / Throttle Mode, Suspend/Resume, and End Process Tree. |
+| 6 | `/services` | Service control (`Start` / `Stop` / `Restart`) with core system service protection. |
+| 7 | `/kill-switch` | 24/7 Watchdog rules, Emergency Relief (Panic) modal, custom whitelist, and spike/audit timeline. |
+| 8 | `/settings` | Multi-PC profile CRUD (`Local`, `Direct Pull`, `Reverse Agent`), connectivity test, `rustdesk://<id>` deep-link, Action PIN rotation, and SQLite-persisted preferences (`default_start_page`, `update_speed`, `theme`). |
+
+### Preference Persistence & Hydration
+
+User preferences are stored in SQLite (`app_settings` table via `GET`/`PUT /api/v1/settings`):
+
+- **`default_start_page`**: Redirects `/` and post-login `/auth` directly to the saved allowlisted route (fallback: `/processes`).
+- **`update_speed`**: Hydrated on shell mount so WebSocket telemetry immediately honors `high`, `normal`, `low`, or `paused` on any tab.
+- **`theme`**: Cached in `localStorage["sentinel.theme"]` for zero-flash initial paint and synced with SQLite across reloads and devices (`dark` / `light`).
+
+---
+
+## Multi-OS Capabilities
 
 | Platform | Variant / Init System | Termination & Throttle | Services & Startup Scope |
 | :--- | :--- | :--- | :--- |
 | **Windows 11 & 10 (1709+)** | Win32 API + `SCM` + Registry | `End task`, `EcoQoS` | `Windows SCM` + `HKCU`/`HKLM` |
-| **Windows 10 Legacy & Server 2016–2025** | Auto Build Fallback (`Server 2016–2025`) | `Low Priority (fallback)` (<16299) / `EcoQoS` | `Windows SCM` + `HKCU`/`HKLM` |
-| **Linux (`x86_64` / `arm64`)** | `/proc` + `systemd` + XDG | `Stop (SIGTERM)` / `Force Kill (SIGKILL)`, `Nice + Ionice`, `Drop Page Cache (root)` | `systemctl` + `~/.config/autostart` / `/etc/xdg/autostart` |
-| **macOS (Apple Silicon & Intel)** | Darwin `vm_stat` + `launchd` | `Stop (SIGTERM)` / `Force Kill (SIGKILL)`, `E-Core (taskpolicy)`, `Purge Memory (root)` *(Affinity cleanly disabled)* | `launchctl` + `LaunchAgents` / `LaunchDaemons` |
+| **Windows 10 Legacy & Server 2016–2025** | Auto Build Fallback | `Low Priority` (<16299) / `EcoQoS` | `Windows SCM` + `HKCU`/`HKLM` |
+| **Linux (`x86_64` / `arm64`)** | `/proc` + `systemd` + XDG | `SIGTERM` / `SIGKILL`, `Nice + Ionice`, Drop Page Cache (root) | `systemctl` + `~/.config/autostart` / `/etc/xdg/autostart` |
+| **macOS (Apple Silicon & Intel)** | Darwin `vm_stat` + `launchd` | `SIGTERM` / `SIGKILL`, `E-Core (taskpolicy)`, Purge Memory (root) *(Affinity disabled)* | `launchctl` + `LaunchAgents` / `LaunchDaemons` |
 
 ---
 
-## 8 Task Manager Pages (1:1 Windows 11 Parity)
+## Installation
 
-1. **Processes**: Grouped (`Apps` / `Background` / `Windows`) or Flat tree, real-time CPU/Memory/Disk/Network/GPU heatmap, search/sort, `End task` / `End tree` with Anti-BSOD protection.
-2. **Performance**: 60fps HTML5 `<canvas>` graphs for CPU (`Overall` + all logical processors), Memory (+ **Trim Working Sets**), Disk, Network (RX/TX), and GPU.
-3. **Startup apps**: View & toggle `HKCU`/`HKLM` `StartupApproved\Run` Windows Registry entries.
-4. **Users**: Live Windows WTS sessions & per-user resource rollup.
-5. **Details**: Flat PID table with **Priority**, **CPU Affinity** bitmask dialog, **Efficiency Mode (EcoQoS)**, **Suspend/Resume**, and **End Process Tree**.
-6. **Services**: Windows Service Control Manager (`Start`/`Stop`/`Restart`) with 27 protected Core Windows Services.
-7. **Kill Switch**: 24/7 autonomous Watchdog (`Alert` -> `EcoQoS` -> `Suspend` -> `Kill Tree`), **Emergency Relief (Panic)** modal, Custom Whitelist, and Spike/Audit Timeline.
-8. **Settings**: Multi-PC profile CRUD (`Local`, `Direct Pull`, `Reverse WebSocket Agent`), Latency/Connection Test, `rustdesk://<id>` launcher, Theme (`Dark`/`Light`), Update Speed, Default Page, & Action PIN update.
+### 1. Build Unified Release Binary (Windows)
 
----
-
-## Production Build & Self-Hosting on Windows 11
-
-> **Note:** On a fresh Windows 11 Home install, allow local PowerShell scripts once if needed:
-> `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`
-
-### 1. Build Unified Release Binary
 ```powershell
-.\scripts\build-release.ps1
+# Optional once on a fresh Windows setup:
+# Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.ps1
 ```
-Produces `backend-rust\target\release\sentinel-taskmgr.exe` bundled with the minified Vite SPA in `backend-rust\static-web\`.
 
-### 2. Configure Firewall, LAN/Tailscale URLs, & Startup Task
+Outputs `backend-rust\target\release\sentinel-taskmgr.exe` bundled with the production Vite SPA in `backend-rust\static-web\` (zero sourcemaps).
+
+Run the Control Hub:
+
 ```powershell
-# Open Windows Firewall TCP 9470 (Run in Elevated PowerShell) + inspect LAN/Tailscale URLs
-.\scripts\setup-windows-host.ps1
+cd .\backend-rust
+.\target\release\sentinel-taskmgr.exe --bind 0.0.0.0:9470
+```
 
-# Optional: auto-start at Windows logon (add -RunElevated for Services/HKLM write control)
+Configure Windows Firewall and optional logon task:
+
+```powershell
+.\scripts\setup-windows-host.ps1
 .\scripts\setup-windows-host.ps1 -InstallStartupTask -RunElevated
 ```
 
-### 3. Connect a Secondary Remote PC via Reverse WebSocket Agent (NAT-safe)
-1. Open **Settings** -> **Add Remote PC** -> select **Reverse WebSocket Agent**.
-2. Copy the generated enrollment token / command and run on the secondary PC:
+### 2. Connect a Remote PC via Reverse WebSocket Agent (NAT-Safe)
+
+1. Open **Settings** → **Add Remote PC** → choose **Reverse WebSocket Agent**.
+2. Copy the generated enrollment command and run it on the secondary machine:
+
 ```powershell
-.\sentinel-taskmgr.exe --agent-connect ws://<HUB-LAN-OR-TAILSCALE-IP>:9470/api/v1/agent/ws --agent-token <TOKEN>
+.\sentinel-taskmgr.exe `
+  --agent-connect ws://<HUB-LAN-OR-TAILSCALE-IP>:9470/api/v1/agent/ws `
+  --agent-token <ENROLLMENT-TOKEN>
 ```
-3. Switch active PCs anytime from the Top Bar selector.
 
----
+### 3. Linux (`systemd`), macOS (`launchd`), or Docker
 
-### 4. Self-Hosting on Linux (`systemd`), macOS (`launchd`), or Docker
 ```bash
-# Linux (Ubuntu / Debian / RHEL / Arch) — Hub or Reverse Agent
+# Linux — Hub or Reverse Agent
 sudo ./scripts/install-linux.sh --role hub --port 9470
-# Or connect secondary Linux server back to your Windows Hub behind NAT:
 sudo ./scripts/install-linux.sh --role agent --hub-url ws://<HUB-TAILSCALE-IP>:9470/api/v1/agent/ws --token <TOKEN>
 
-# macOS (Apple Silicon / Intel) — User LaunchAgent or --system LaunchDaemon
+# macOS — LaunchAgent or --system LaunchDaemon
 ./scripts/install-macos.sh --role hub --port 9470
 ./scripts/install-macos.sh --role agent --hub-url ws://<HUB-TAILSCALE-IP>:9470/api/v1/agent/ws --token <TOKEN>
 
-# Docker (Linux Hub container)
+# Docker
 docker build -t sentinel-taskmgr .
 docker run -d --name sentinel -p 9470:9470 -v sentinel-data:/data sentinel-taskmgr
 ```
 
+### 4. Local Development Mode
+
+```powershell
+# Terminal 1 — Backend API & WS (with CORS for Vite)
+cd backend-rust
+cargo run -- --bind 127.0.0.1:9470 --cors-origin http://localhost:5173
+
+# Terminal 2 — Frontend Dev Server
+cd frontend-web
+npm ci
+npm run dev
+```
+
+### Key Runtime Flags
+
+| Flag | Env Var | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `--bind` | `SENTINEL_BIND` | `0.0.0.0:9470` | HTTP/WebSocket listen address. |
+| `--data-dir` | `SENTINEL_DATA_DIR` | `./data` | SQLite WAL database (`sentinel.db`) and `keys.json` directory. |
+| `--static-dir` | `SENTINEL_STATIC_DIR` | `./static-web` | Compiled static SPA directory. |
+| `--cookie-secure` | `COOKIE_SECURE` | `auto` | Refresh cookie `Secure` policy (`auto`, `true`, `false`). |
+| `--agent-connect` | `SENTINEL_AGENT_CONNECT` | — | Outbound Reverse WebSocket URL when running in agent mode. |
+| `--agent-token` | `SENTINEL_AGENT_TOKEN` | — | Enrollment token for authenticating a Reverse Agent. |
+
 ---
 
-## Running Verification Suites
+## Security Model
+
+- **Authentication**: Asymmetric `Ed25519` (`EdDSA`) JWT access tokens paired with `HttpOnly` rotating refresh cookies.
+- **Credential Hashing**: `Argon2id` (`m=65536, t=3, p=4`) for admin passwords and the Action PIN.
+- **Action PIN Safety Lock**: Destructive actions (process termination, profile edits/deletes, token rotation, service controls) require a 5-minute unlocked `X-Action-Token`.
+- **Secrets at Rest**: Remote agent tokens are encrypted with `AES-256-GCM` using per-profile AAD (`pc_profiles:{id}:token`) and indexed with `HMAC-SHA256` blind indexes.
+- **Anti-BSOD Guardrails**: Core OS processes and critical services are protected by a hard-coded whitelist before any manual or watchdog action runs.
+- **Safe Redirect Allowlist**: `default_start_page` is validated against an explicit internal route allowlist in both Rust and TypeScript.
+
+---
+
+## Verification
+
 ```powershell
-# Backend (Phases 1-6 unit, kernel child-process, reverse WS loopback & parser tests)
-cd backend-rust; cargo test; cargo check --all-targets
+# Backend (unit tests, integration tests, SQLite WAL & ts-rs DTO export)
+cd backend-rust
+cargo check --all-targets
+cargo test
 
-# Frontend (Biome + TypeScript + Vitest + Vite build)
-cd ..\frontend-web; npm run format; npm run typecheck; npm run check; npm run test; npm run build
+# Frontend (TypeScript, Biome, Vitest, production Vite build)
+cd ..\frontend-web
+npm run typecheck
+npm run check
+npm run test
+npm run build
 
-# Clinical Playwright E2E + Multi-OS UI + Responsive Geometry + CDP V8 Heap Audit
+# End-to-End Playwright suite
 npm run test:e2e
 ```
+
+CI runs across `ubuntu-latest`, `windows-latest`, and `macos-latest` via [`.github/workflows/ci-multi-os.yml`](.github/workflows/ci-multi-os.yml).

@@ -1,13 +1,16 @@
 import { queryClient } from "@/application/query-client";
-import type {
-  AppPreferences,
-  CreatePcProfileRequest,
-  CreatePcProfileResponse,
-  HostOverview,
-  PcProfile,
-  RotateTokenResponse,
-  TestConnectionResponse,
-  UpdatePcProfileRequest,
+import {
+  type AppPreferences,
+  type CreatePcProfileRequest,
+  type CreatePcProfileResponse,
+  type HostOverview,
+  type PcProfile,
+  type RotateTokenResponse,
+  type StartPageRoute,
+  type TestConnectionResponse,
+  type UpdatePcProfileRequest,
+  type UpdatePreferencesRequest,
+  resolveSafeStartPage,
 } from "@/domain/entities/pc-profile.entity";
 import { apiClient } from "@/infrastructure/http/axios.client";
 import { useAuthStore } from "@/presentation/stores/auth.store";
@@ -113,14 +116,32 @@ export function useTestProfileConnectionMutation() {
   });
 }
 
+export const SETTINGS_QUERY_KEY = ["system", "settings"] as const;
+
+export async function fetchSettings(signal?: AbortSignal): Promise<AppPreferences> {
+  const { data } = await apiClient.get<AppPreferences>("/api/v1/settings", { signal });
+  return data;
+}
+
+export async function hydrateStartPageAndPreferences(): Promise<StartPageRoute> {
+  try {
+    const prefs = await queryClient.ensureQueryData({
+      queryKey: SETTINGS_QUERY_KEY,
+      queryFn: ({ signal }) => fetchSettings(signal),
+      staleTime: 30_000,
+    });
+    useUiStore.getState().hydratePreferences(prefs);
+    return resolveSafeStartPage(prefs.default_start_page);
+  } catch {
+    return "/processes";
+  }
+}
+
 export function useSettingsQuery() {
   const hasToken = useAuthStore((s) => Boolean(s.accessToken));
   return useQuery({
-    queryKey: ["system", "settings"],
-    queryFn: async ({ signal }) => {
-      const { data } = await apiClient.get<AppPreferences>("/api/v1/settings", { signal });
-      return data;
-    },
+    queryKey: SETTINGS_QUERY_KEY,
+    queryFn: ({ signal }) => fetchSettings(signal),
     enabled: hasToken,
     staleTime: 30_000,
   });
@@ -128,12 +149,13 @@ export function useSettingsQuery() {
 
 export function useUpdateSettingsMutation() {
   return useMutation({
-    mutationFn: async (payload: AppPreferences) => {
+    mutationFn: async (payload: UpdatePreferencesRequest) => {
       const { data } = await apiClient.put<AppPreferences>("/api/v1/settings", payload);
       return data;
     },
     onSuccess: (data) => {
-      queryClient.setQueryData(["system", "settings"], data);
+      queryClient.setQueryData(SETTINGS_QUERY_KEY, data);
+      useUiStore.getState().hydratePreferences(data);
     },
   });
 }

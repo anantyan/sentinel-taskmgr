@@ -1,8 +1,16 @@
+import {
+  type AppPreferences,
+  type StartPageRoute,
+  type ThemeMode,
+  type UpdateSpeed,
+  resolveSafeStartPage,
+  resolveSafeTheme,
+  resolveSafeUpdateSpeed,
+} from "@/domain/entities/pc-profile.entity";
 import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 
-export type ThemeMode = "dark" | "light";
-export type UpdateSpeed = "high" | "normal" | "low" | "paused";
+export type { StartPageRoute, ThemeMode, UpdateSpeed };
 
 const THEME_STORAGE_KEY = "sentinel.theme";
 const SIDEBAR_STORAGE_KEY = "sentinel.sidebar_collapsed";
@@ -31,11 +39,21 @@ export function applyDocumentTheme(theme: ThemeMode): void {
   root.classList.add(theme);
 }
 
+function persistAndApplyTheme(theme: ThemeMode): void {
+  try {
+    localStorage.setItem(THEME_STORAGE_KEY, theme);
+  } catch {
+    // Ignore storage failures in restricted contexts
+  }
+  applyDocumentTheme(theme);
+}
+
 interface UiState {
   theme: ThemeMode;
   sidebarCollapsed: boolean;
   activePcId: string;
   searchQuery: string;
+  defaultStartPage: StartPageRoute;
   updateSpeed: UpdateSpeed;
   pinModalOpen: boolean;
   panicModalOpen: boolean;
@@ -45,7 +63,9 @@ interface UiState {
   toggleSidebar: () => void;
   setActivePcId: (pcId: string) => void;
   setSearchQuery: (query: string) => void;
+  setDefaultStartPage: (page: StartPageRoute) => void;
   setUpdateSpeed: (speed: UpdateSpeed) => void;
+  hydratePreferences: (prefs: Partial<AppPreferences>) => void;
   setPinModalOpen: (open: boolean) => void;
   setPanicModalOpen: (open: boolean) => void;
   setMobileMoreOpen: (open: boolean) => void;
@@ -56,27 +76,18 @@ export const useUiStore = create<UiState>()((set, get) => ({
   sidebarCollapsed: readInitialCollapsed(),
   activePcId: "local",
   searchQuery: "",
+  defaultStartPage: "/processes",
   updateSpeed: "normal",
   pinModalOpen: false,
   panicModalOpen: false,
   mobileMoreOpen: false,
   toggleTheme: () => {
     const next: ThemeMode = get().theme === "dark" ? "light" : "dark";
-    try {
-      localStorage.setItem(THEME_STORAGE_KEY, next);
-    } catch {
-      // Ignore storage failures in restricted contexts
-    }
-    applyDocumentTheme(next);
+    persistAndApplyTheme(next);
     set({ theme: next });
   },
   setTheme: (theme) => {
-    try {
-      localStorage.setItem(THEME_STORAGE_KEY, theme);
-    } catch {
-      // Ignore storage failures
-    }
-    applyDocumentTheme(theme);
+    persistAndApplyTheme(theme);
     set({ theme });
   },
   toggleSidebar: () => {
@@ -90,7 +101,27 @@ export const useUiStore = create<UiState>()((set, get) => ({
   },
   setActivePcId: (activePcId) => set({ activePcId }),
   setSearchQuery: (searchQuery) => set({ searchQuery }),
+  setDefaultStartPage: (defaultStartPage) => set({ defaultStartPage }),
   setUpdateSpeed: (updateSpeed) => set({ updateSpeed }),
+  hydratePreferences: (prefs) => {
+    const partial: Partial<UiState> = {};
+    if (prefs.default_start_page !== undefined) {
+      partial.defaultStartPage = resolveSafeStartPage(prefs.default_start_page);
+    }
+    if (prefs.update_speed !== undefined) {
+      partial.updateSpeed = resolveSafeUpdateSpeed(prefs.update_speed);
+    }
+    if (prefs.theme !== undefined) {
+      const nextTheme = resolveSafeTheme(prefs.theme);
+      if (nextTheme) {
+        persistAndApplyTheme(nextTheme);
+        partial.theme = nextTheme;
+      }
+    }
+    if (Object.keys(partial).length > 0) {
+      set(partial);
+    }
+  },
   setPinModalOpen: (pinModalOpen) => set({ pinModalOpen }),
   setPanicModalOpen: (panicModalOpen) => set({ panicModalOpen }),
   setMobileMoreOpen: (mobileMoreOpen) => set({ mobileMoreOpen }),
@@ -103,6 +134,7 @@ export const useUiShellState = () =>
       sidebarCollapsed: s.sidebarCollapsed,
       activePcId: s.activePcId,
       searchQuery: s.searchQuery,
+      defaultStartPage: s.defaultStartPage,
       updateSpeed: s.updateSpeed,
       pinModalOpen: s.pinModalOpen,
       panicModalOpen: s.panicModalOpen,

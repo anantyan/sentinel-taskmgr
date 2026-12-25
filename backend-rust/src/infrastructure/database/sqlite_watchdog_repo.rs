@@ -1,5 +1,5 @@
 use chrono::{DateTime, Utc};
-use sqlx::{Row, SqlitePool};
+use sqlx::{FromRow, SqlitePool};
 use uuid::Uuid;
 
 use crate::domain::entities::watchdog::{
@@ -19,27 +19,101 @@ impl SqliteWatchdogRepository {
     }
 }
 
+#[derive(Debug, FromRow)]
+struct WatchdogRuleRow {
+    id: String,
+    pc_id: String,
+    name: String,
+    enabled: i64,
+    metric: String,
+    threshold: f64,
+    duration_secs: i64,
+    process_pattern: Option<String>,
+    action: String,
+    cooldown_secs: i64,
+    created_at: String,
+    updated_at: String,
+}
+
+#[derive(Debug, FromRow)]
+struct WhitelistEntryRow {
+    id: String,
+    pc_id: String,
+    process_name: String,
+    reason: Option<String>,
+    created_at: String,
+}
+
+#[derive(Debug, FromRow)]
+struct SpikeEventRow {
+    id: String,
+    pc_id: String,
+    rule_id: Option<String>,
+    metric: String,
+    observed_value: f64,
+    process_name: Option<String>,
+    pid: Option<i64>,
+    action_taken: String,
+    created_at: String,
+}
+
 fn parse_ts(raw: &str) -> Result<DateTime<Utc>, DomainError> {
     DateTime::parse_from_rfc3339(raw)
         .map(|dt| dt.with_timezone(&Utc))
         .map_err(|e| DomainError::Database(format!("Invalid RFC3339 timestamp: {e}")))
 }
 
-fn map_rule_row(r: &sqlx::sqlite::SqliteRow) -> Result<WatchdogRule, DomainError> {
-    Ok(WatchdogRule {
-        id: r.get("id"),
-        pc_id: r.get("pc_id"),
-        name: r.get("name"),
-        enabled: r.get::<i64, _>("enabled") != 0,
-        metric: WatchdogMetric::from_db(r.get::<String, _>("metric").as_str()),
-        threshold: r.get("threshold"),
-        duration_secs: r.get("duration_secs"),
-        process_pattern: r.get("process_pattern"),
-        action: WatchdogAction::from_db(r.get::<String, _>("action").as_str()),
-        cooldown_secs: r.get("cooldown_secs"),
-        created_at: parse_ts(r.get::<String, _>("created_at").as_str())?,
-        updated_at: parse_ts(r.get::<String, _>("updated_at").as_str())?,
-    })
+impl TryFrom<WatchdogRuleRow> for WatchdogRule {
+    type Error = DomainError;
+
+    fn try_from(r: WatchdogRuleRow) -> Result<Self, Self::Error> {
+        Ok(Self {
+            id: r.id,
+            pc_id: r.pc_id,
+            name: r.name,
+            enabled: r.enabled != 0,
+            metric: WatchdogMetric::from_db(r.metric.as_str()),
+            threshold: r.threshold,
+            duration_secs: r.duration_secs,
+            process_pattern: r.process_pattern,
+            action: WatchdogAction::from_db(r.action.as_str()),
+            cooldown_secs: r.cooldown_secs,
+            created_at: parse_ts(r.created_at.as_str())?,
+            updated_at: parse_ts(r.updated_at.as_str())?,
+        })
+    }
+}
+
+impl TryFrom<WhitelistEntryRow> for WhitelistEntry {
+    type Error = DomainError;
+
+    fn try_from(r: WhitelistEntryRow) -> Result<Self, Self::Error> {
+        Ok(Self {
+            id: r.id,
+            pc_id: r.pc_id,
+            process_name: r.process_name,
+            reason: r.reason,
+            created_at: parse_ts(r.created_at.as_str())?,
+        })
+    }
+}
+
+impl TryFrom<SpikeEventRow> for SpikeEvent {
+    type Error = DomainError;
+
+    fn try_from(r: SpikeEventRow) -> Result<Self, Self::Error> {
+        Ok(Self {
+            id: r.id,
+            pc_id: r.pc_id,
+            rule_id: r.rule_id,
+            metric: r.metric,
+            observed_value: r.observed_value,
+            process_name: r.process_name,
+            pid: r.pid.and_then(|v| u32::try_from(v).ok()),
+            action_taken: r.action_taken,
+            created_at: parse_ts(r.created_at.as_str())?,
+        })
+    }
 }
 
 impl WatchdogRepository for SqliteWatchdogRepository {
@@ -48,7 +122,7 @@ impl WatchdogRepository for SqliteWatchdogRepository {
         pc_id: &'a str,
     ) -> BoxFuture<'a, Result<Vec<WatchdogRule>, DomainError>> {
         Box::pin(async move {
-            let rows = sqlx::query(
+            let rows = sqlx::query_as::<_, WatchdogRuleRow>(
                 "SELECT id, pc_id, name, enabled, metric, threshold, duration_secs, process_pattern, action, cooldown_secs, created_at, updated_at
                  FROM watchdog_rules
                  WHERE pc_id = ?
@@ -59,7 +133,7 @@ impl WatchdogRepository for SqliteWatchdogRepository {
             .await
             .map_err(|e| DomainError::Database(e.to_string()))?;
 
-            rows.iter().map(map_rule_row).collect()
+            rows.into_iter().map(WatchdogRule::try_from).collect()
         })
     }
 
@@ -94,7 +168,7 @@ impl WatchdogRepository for SqliteWatchdogRepository {
         req: UpdateWatchdogRuleRequest,
     ) -> BoxFuture<'a, Result<WatchdogRule, DomainError>> {
         Box::pin(async move {
-            let row = sqlx::query(
+            let row = sqlx::query_as::<_, WatchdogRuleRow>(
                 "SELECT id, pc_id, name, enabled, metric, threshold, duration_secs, process_pattern, action, cooldown_secs, created_at, updated_at
                  FROM watchdog_rules WHERE id = ?",
             )
@@ -104,7 +178,7 @@ impl WatchdogRepository for SqliteWatchdogRepository {
             .map_err(|e| DomainError::Database(e.to_string()))?
             .ok_or_else(|| DomainError::NotFound(format!("Watchdog rule '{id}' tidak ditemukan")))?;
 
-            let mut rule = map_rule_row(&row)?;
+            let mut rule = WatchdogRule::try_from(row)?;
             if let Some(name) = req.name {
                 let trimmed = name.trim();
                 if trimmed.is_empty() {
@@ -187,12 +261,13 @@ impl WatchdogRepository for SqliteWatchdogRepository {
         pc_id: &'a str,
     ) -> BoxFuture<'a, Result<(), DomainError>> {
         Box::pin(async move {
-            let row = sqlx::query("SELECT COUNT(*) AS cnt FROM watchdog_rules WHERE pc_id = ?")
-                .bind(pc_id)
-                .fetch_one(&self.pool)
-                .await
-                .map_err(|e| DomainError::Database(e.to_string()))?;
-            if row.get::<i64, _>("cnt") > 0 {
+            let count =
+                sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM watchdog_rules WHERE pc_id = ?")
+                    .bind(pc_id)
+                    .fetch_one(&self.pool)
+                    .await
+                    .map_err(|e| DomainError::Database(e.to_string()))?;
+            if count > 0 {
                 return Ok(());
             }
 
@@ -240,7 +315,7 @@ impl WatchdogRepository for SqliteWatchdogRepository {
         pc_id: &'a str,
     ) -> BoxFuture<'a, Result<Vec<WhitelistEntry>, DomainError>> {
         Box::pin(async move {
-            let rows = sqlx::query(
+            let rows = sqlx::query_as::<_, WhitelistEntryRow>(
                 "SELECT id, pc_id, process_name, reason, created_at
                  FROM custom_whitelist
                  WHERE pc_id = ?
@@ -251,17 +326,7 @@ impl WatchdogRepository for SqliteWatchdogRepository {
             .await
             .map_err(|e| DomainError::Database(e.to_string()))?;
 
-            rows.iter()
-                .map(|r| {
-                    Ok(WhitelistEntry {
-                        id: r.get("id"),
-                        pc_id: r.get("pc_id"),
-                        process_name: r.get("process_name"),
-                        reason: r.get("reason"),
-                        created_at: parse_ts(r.get::<String, _>("created_at").as_str())?,
-                    })
-                })
-                .collect()
+            rows.into_iter().map(WhitelistEntry::try_from).collect()
         })
     }
 
@@ -342,7 +407,7 @@ impl WatchdogRepository for SqliteWatchdogRepository {
     ) -> BoxFuture<'a, Result<Vec<SpikeEvent>, DomainError>> {
         Box::pin(async move {
             let capped = limit.clamp(1, 500);
-            let rows = sqlx::query(
+            let rows = sqlx::query_as::<_, SpikeEventRow>(
                 "SELECT id, pc_id, rule_id, metric, observed_value, process_name, pid, action_taken, created_at
                  FROM spike_events
                  WHERE pc_id = ?
@@ -355,22 +420,7 @@ impl WatchdogRepository for SqliteWatchdogRepository {
             .await
             .map_err(|e| DomainError::Database(e.to_string()))?;
 
-            rows.iter()
-                .map(|r| {
-                    let pid_raw: Option<i64> = r.get("pid");
-                    Ok(SpikeEvent {
-                        id: r.get("id"),
-                        pc_id: r.get("pc_id"),
-                        rule_id: r.get("rule_id"),
-                        metric: r.get("metric"),
-                        observed_value: r.get("observed_value"),
-                        process_name: r.get("process_name"),
-                        pid: pid_raw.and_then(|v| u32::try_from(v).ok()),
-                        action_taken: r.get("action_taken"),
-                        created_at: parse_ts(r.get::<String, _>("created_at").as_str())?,
-                    })
-                })
-                .collect()
+            rows.into_iter().map(SpikeEvent::try_from).collect()
         })
     }
 }
