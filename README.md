@@ -11,8 +11,10 @@ over **Wi-Fi LAN** and **Tailscale**, with optional `rustdesk://` GUI launch.
   <img alt="React 19 Vite" src="https://img.shields.io/badge/React%2019-Vite%20%2B%20Tailwind%204-2563eb?style=flat-square&logo=react&logoColor=white">
   <img alt="SQLite WAL" src="https://img.shields.io/badge/SQLite-WAL%20%2B%20FromRow-0f766e?style=flat-square&logo=sqlite&logoColor=white">
   <img alt="Cross-OS" src="https://img.shields.io/badge/OS-Windows%20%7C%20Linux%20%7C%20macOS-334155?style=flat-square">
+  <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-3a3a3a?style=flat-square">
   <br>
-  <a href="https://github.com/anantyan/sentinel-taskmgr/actions/workflows/ci-multi-os.yml"><img alt="CI Multi-OS" src="https://github.com/anantyan/sentinel-taskmgr/actions/workflows/ci-multi-os.yml/badge.svg"></a>
+  <a href="https://github.com/anantyan/sentinel-taskmgr/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/anantyan/sentinel-taskmgr/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="https://github.com/anantyan/sentinel-taskmgr/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/anantyan/sentinel-taskmgr?style=flat-square"></a>
 </p>
 
 <p>
@@ -142,7 +144,7 @@ User preferences are stored in SQLite (`app_settings` table via `GET`/`PUT /api/
 
 No complicated CLI flags, no manual `Set-ExecutionPolicy`, and no separate setup scripts.
 
-> **Prerequisite (first build from source only):** Install [Node.js 22+](https://nodejs.org) and [Rust](https://rustup.rs). Everything else (`npm ci`, production build, OS firewall permission, and opening your browser) is handled automatically.
+> **Prerequisite (first build from source only):** Install [Node.js 22+](https://nodejs.org) and [Rust](https://rustup.rs). Everything else (`npm ci`, production build, OS firewall permission, and opening your browser) is handled automatically. Prebuilt archives for Windows, Linux, and macOS are published on [GitHub Releases](https://github.com/anantyan/sentinel-taskmgr/releases) when tagged.
 
 ### Windows (10 / 11 / Server)
 
@@ -245,4 +247,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-dev.ps1
 - **Anti-BSOD Guardrails**: Core OS processes and critical services are protected by a hard-coded whitelist before any manual or watchdog action runs.
 - **Safe Redirect Allowlist**: `default_start_page` is validated against an explicit internal route allowlist in both Rust and TypeScript.
 
-CI runs across `ubuntu-latest`, `windows-latest`, and `macos-latest` via [`.github/workflows/ci-multi-os.yml`](.github/workflows/ci-multi-os.yml).
+CI runs across `ubuntu-latest`, `windows-latest`, and `macos-latest` via [`.github/workflows/ci.yml`](.github/workflows/ci.yml). Releases are built and published via [`.github/workflows/release.yml`](.github/workflows/release.yml).
+
+## License
+
+Licensed under the [MIT License](LICENSE).

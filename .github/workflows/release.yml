@@ -1,0 +1,215 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.1.0; leave blank to auto-bump patch)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sentinel-release
+  cancel-in-progress: false
+
+jobs:
+  resolve-version:
+    name: Resolve Release Tag
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - name: Checkout repository with tags
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine release tag
+        id: version
+        run: |
+          set -euo pipefail
+          if [[ "${{ github.event_name }}" == "push" ]]; then
+            TAG="${{ github.ref_name }}"
+          elif [[ -n "${{ github.event.inputs.tag }}" ]]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            LATEST_TAG="$(git tag --list 'v*.*.*' --sort=-v:refname | head -n 1 || true)"
+            if [[ -z "${LATEST_TAG}" ]]; then
+              TAG="v0.1.0"
+            else
+              RAW="${LATEST_TAG#v}"
+              IFS='.' read -r MAJOR MINOR PATCH <<< "${RAW}"
+              MAJOR="${MAJOR//[^0-9]/}"
+              MINOR="${MINOR//[^0-9]/}"
+              PATCH="${PATCH//[^0-9]/}"
+              PATCH=$(( ${PATCH:-0} + 1 ))
+              TAG="v${MAJOR:-0}.${MINOR:-1}.${PATCH}"
+            fi
+            while git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; do
+              PATCH=$((PATCH + 1))
+              TAG="v${MAJOR:-0}.${MINOR:-1}.${PATCH}"
+            done
+          fi
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved release tag: ${TAG}"
+
+  build-frontend:
+    name: Build Frontend SPA
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend-web/package-lock.json
+
+      - name: Typecheck and build static SPA (zero sourcemaps)
+        working-directory: frontend-web
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build
+          if find dist -name '*.map' | grep -q .; then
+            echo "Unexpected sourcemap files found in dist/!" >&2
+            exit 1
+          fi
+
+      - name: Upload static-web artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: static-web
+          path: frontend-web/dist
+          retention-days: 1
+
+  build-binaries:
+    name: Build Binary (${{ matrix.target_name }})
+    needs: [resolve-version, build-frontend]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target_name: windows-x86_64
+            ext: .exe
+            archive: zip
+          - os: ubuntu-latest
+            target_name: linux-x86_64
+            ext: ''
+            archive: tar.gz
+          - os: macos-latest
+            target_name: macos-arm64
+            ext: ''
+            archive: tar.gz
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download static-web artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: static-web
+          path: backend-rust/static-web
+
+      - name: Install OpenSSL Dev Headers (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libssl-dev
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Rust Build Cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: backend-rust -> target
+
+      - name: Compile release binary
+        working-directory: backend-rust
+        run: cargo build --release
+
+      - name: Package portable archive (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          TAG: ${{ needs.resolve-version.outputs.tag }}
+        run: |
+          $stage = "stage/sentinel-taskmgr-$env:TAG-${{ matrix.target_name }}"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "backend-rust/target/release/sentinel-taskmgr.exe" $stage
+          Copy-Item -Recurse "backend-rust/static-web" "$stage/static-web"
+          Copy-Item "start.bat","LICENSE","README.md" $stage
+          New-Item -ItemType Directory -Force -Path "release-out" | Out-Null
+          Compress-Archive -Path "$stage" -DestinationPath "release-out/sentinel-taskmgr-$env:TAG-${{ matrix.target_name }}.zip" -Force
+
+      - name: Package portable archive (Unix)
+        if: runner.os != 'Windows'
+        env:
+          TAG: ${{ needs.resolve-version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          STAGE="stage/sentinel-taskmgr-${TAG}-${{ matrix.target_name }}"
+          mkdir -p "${STAGE}" release-out
+          cp "backend-rust/target/release/sentinel-taskmgr" "${STAGE}/"
+          chmod +x "${STAGE}/sentinel-taskmgr"
+          cp -r "backend-rust/static-web" "${STAGE}/static-web"
+          cp "start.sh" "LICENSE" "README.md" "${STAGE}/"
+          chmod +x "${STAGE}/start.sh"
+          tar -czf "release-out/sentinel-taskmgr-${TAG}-${{ matrix.target_name }}.tar.gz" -C stage "sentinel-taskmgr-${TAG}-${{ matrix.target_name }}"
+
+      - name: Upload packaged archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-${{ matrix.target_name }}
+          path: release-out/*
+          retention-days: 7
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [resolve-version, build-binaries]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository with tags
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download all platform archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          merge-multiple: true
+          path: dist
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: dist
+        run: sha256sum * > SHA256SUMS.txt
+
+      - name: Create tag if needed and publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.resolve-version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if ! git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git tag -a "${TAG}" -m "Release ${TAG}"
+            git push origin "refs/tags/${TAG}"
+          fi
+          gh release create "${TAG}" dist/* \
+            --title "Sentinel Task Manager ${TAG}" \
+            --generate-notes
