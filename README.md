@@ -17,12 +17,12 @@ over **Wi-Fi LAN** and **Tailscale**, with optional `rustdesk://` GUI launch.
 
 <p>
   <a href="#screenshots">Screenshots</a> ·
+  <a href="#quick-start-1-command">Quick start</a> ·
+  <a href="#testing-cli">Testing</a> ·
   <a href="#system-design--clean-architecture">System design</a> ·
   <a href="#modules">Modules</a> ·
   <a href="#multi-os-capabilities">Multi-OS</a> ·
-  <a href="#installation">Installation</a> ·
-  <a href="#security-model">Security</a> ·
-  <a href="#verification">Verification</a>
+  <a href="#security-model">Security</a>
 </p>
 
 </div>
@@ -138,45 +138,63 @@ User preferences are stored in SQLite (`app_settings` table via `GET`/`PUT /api/
 
 ---
 
-## Installation
+## Quick Start (1 Command)
 
-### 1. Build Unified Release Binary (Windows)
+No complicated CLI flags, no manual `Set-ExecutionPolicy`, and no separate setup scripts.
 
-```powershell
-# Optional once on a fresh Windows setup:
-# Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+> **Prerequisite (first build from source only):** Install [Node.js 22+](https://nodejs.org) and [Rust](https://rustup.rs). Everything else (`npm ci`, production build, OS firewall permission, and opening your browser) is handled automatically.
 
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\build-release.ps1
-```
+### Windows (10 / 11 / Server)
 
-Outputs `backend-rust\target\release\sentinel-taskmgr.exe` bundled with the production Vite SPA in `backend-rust\static-web\` (zero sourcemaps).
-
-Run the Control Hub:
+Double-click **`start.bat`** in File Explorer, or run one command:
 
 ```powershell
-cd .\backend-rust
-.\target\release\sentinel-taskmgr.exe --bind 0.0.0.0:9470
+.\start.bat
 ```
 
-Configure Windows Firewall and optional logon task:
+- Automatically requests Administrator permission (for Windows Firewall `TCP 9470` and full Services/Startup controls). If you click **No** on the UAC prompt, it still starts cleanly in Standard mode.
+- Automatically builds the app on first run, detects your Local / Wi-Fi LAN / Tailscale URLs, and opens `http://127.0.0.1:9470` in your browser.
+- Want it to start automatically when Windows logs in? Run `.\start.bat -InstallStartup`.
 
-```powershell
-.\scripts\setup-windows-host.ps1
-.\scripts\setup-windows-host.ps1 -InstallStartupTask -RunElevated
+### macOS & Linux
+
+```bash
+./start.sh
 ```
 
-### 2. Connect a Remote PC via Reverse WebSocket Agent (NAT-Safe)
+- Automatically builds on first run, checks firewall settings (`ufw` hint/allow on Linux), prints your Local / LAN / Tailscale URLs, and opens the browser.
+- Want it installed as a background service (`systemd` / `launchd`)? Run `./start.sh --install`.
+
+---
+
+## Testing CLI
+
+One simple command for developers and contributors — automatically installs missing `frontend-web/node_modules` and prints a clear `PASS` / `FAIL` summary.
+
+| Goal | Windows | macOS / Linux | What it runs |
+| :--- | :--- | :--- | :--- |
+| **Everything (BE + FE)** | `.\test.bat` | `./test.sh` | Backend + Frontend checks & tests |
+| **Backend only** | `.\test.bat be` | `./test.sh be` | `cargo check --all-targets` + `cargo test` (syncs `ts-rs` DTOs) |
+| **Frontend only** | `.\test.bat fe` | `./test.sh fe` | TypeScript (`tsc`) + Biome + Vitest + Vite build |
+| **End-to-End** | `.\test.bat e2e` | `./test.sh e2e` | Playwright browser suite |
+
+---
+
+<details>
+<summary><b>Advanced Configuration</b> (Reverse Agent, Docker, Local Dev, Runtime Flags)</summary>
+
+### Connect a Remote PC via Reverse WebSocket Agent (NAT-Safe)
 
 1. Open **Settings** → **Add Remote PC** → choose **Reverse WebSocket Agent**.
 2. Copy the generated enrollment command and run it on the secondary machine:
 
 ```powershell
-.\sentinel-taskmgr.exe `
+.\backend-rust\target\release\sentinel-taskmgr.exe `
   --agent-connect ws://<HUB-LAN-OR-TAILSCALE-IP>:9470/api/v1/agent/ws `
   --agent-token <ENROLLMENT-TOKEN>
 ```
 
-### 3. Linux (`systemd`), macOS (`launchd`), or Docker
+### Linux (`systemd`), macOS (`launchd`), or Docker
 
 ```bash
 # Linux — Hub or Reverse Agent
@@ -192,20 +210,18 @@ docker build -t sentinel-taskmgr .
 docker run -d --name sentinel -p 9470:9470 -v sentinel-data:/data sentinel-taskmgr
 ```
 
-### 4. Local Development Mode
+### Local Development Mode (Hot Reload)
 
 ```powershell
-# Terminal 1 — Backend API & WS (with CORS for Vite)
-cd backend-rust
-cargo run -- --bind 127.0.0.1:9470 --cors-origin http://localhost:5173
-
-# Terminal 2 — Frontend Dev Server
-cd frontend-web
-npm ci
-npm run dev
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\start-dev.ps1
 ```
 
-### Key Runtime Flags
+### Launcher Options
+
+- **Windows (`.\start.bat`)**: `-Port 9480`, `-InstallStartup`, `-Rebuild`, `-NoElevate`, `-NoOpen`, `-Help`
+- **macOS / Linux (`./start.sh`)**: `--port 9480`, `--install`, `--rebuild`, `--no-open`, `--no-sudo`, `--help`
+
+### Runtime Flags (Binary)
 
 | Flag | Env Var | Default | Description |
 | :--- | :--- | :--- | :--- |
@@ -215,6 +231,8 @@ npm run dev
 | `--cookie-secure` | `COOKIE_SECURE` | `auto` | Refresh cookie `Secure` policy (`auto`, `true`, `false`). |
 | `--agent-connect` | `SENTINEL_AGENT_CONNECT` | — | Outbound Reverse WebSocket URL when running in agent mode. |
 | `--agent-token` | `SENTINEL_AGENT_TOKEN` | — | Enrollment token for authenticating a Reverse Agent. |
+
+</details>
 
 ---
 
@@ -226,26 +244,5 @@ npm run dev
 - **Secrets at Rest**: Remote agent tokens are encrypted with `AES-256-GCM` using per-profile AAD (`pc_profiles:{id}:token`) and indexed with `HMAC-SHA256` blind indexes.
 - **Anti-BSOD Guardrails**: Core OS processes and critical services are protected by a hard-coded whitelist before any manual or watchdog action runs.
 - **Safe Redirect Allowlist**: `default_start_page` is validated against an explicit internal route allowlist in both Rust and TypeScript.
-
----
-
-## Verification
-
-```powershell
-# Backend (unit tests, integration tests, SQLite WAL & ts-rs DTO export)
-cd backend-rust
-cargo check --all-targets
-cargo test
-
-# Frontend (TypeScript, Biome, Vitest, production Vite build)
-cd ..\frontend-web
-npm run typecheck
-npm run check
-npm run test
-npm run build
-
-# End-to-End Playwright suite
-npm run test:e2e
-```
 
 CI runs across `ubuntu-latest`, `windows-latest`, and `macos-latest` via [`.github/workflows/ci-multi-os.yml`](.github/workflows/ci-multi-os.yml).

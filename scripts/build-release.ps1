@@ -11,6 +11,11 @@ $StaticWebDir = Join-Path $BackendDir "static-web"
 Write-Host "==> [1/3] Building React 19 + Vite production SPA..." -ForegroundColor Cyan
 Push-Location $FrontendDir
 try {
+    if (-not (Test-Path (Join-Path $FrontendDir "node_modules"))) {
+        Write-Host "    node_modules missing - running npm ci..." -ForegroundColor Yellow
+        npm ci
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    }
     npm run typecheck
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     npm run build
