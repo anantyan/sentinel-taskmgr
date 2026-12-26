@@ -56,7 +56,7 @@ function SetupWizardForm() {
           type="text"
           autoComplete="username"
           {...register("username")}
-          className="h-10 w-full rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] px-3 text-sm outline-none focus:border-[var(--win-accent)]"
+          className="h-10 w-full rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] px-3 text-sm focus:border-[var(--win-accent)]"
         />
         {errors.username && (
           <p className="mt-1 text-xs text-[var(--win-danger)]">{errors.username.message}</p>
@@ -73,7 +73,7 @@ function SetupWizardForm() {
             type={showPassword ? "text" : "password"}
             autoComplete="new-password"
             {...register("password")}
-            className="h-10 w-full rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] pr-10 pl-3 text-sm outline-none focus:border-[var(--win-accent)]"
+            className="h-10 w-full rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] pr-10 pl-3 text-sm focus:border-[var(--win-accent)]"
           />
           <button
             type="button"
@@ -98,7 +98,7 @@ function SetupWizardForm() {
           type={showPassword ? "text" : "password"}
           autoComplete="new-password"
           {...register("confirmPassword")}
-          className="h-10 w-full rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] px-3 text-sm outline-none focus:border-[var(--win-accent)]"
+          className="h-10 w-full rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] px-3 text-sm focus:border-[var(--win-accent)]"
         />
         {errors.confirmPassword && (
           <p className="mt-1 text-xs text-[var(--win-danger)]">{errors.confirmPassword.message}</p>
@@ -121,7 +121,7 @@ function SetupWizardForm() {
             maxLength={6}
             placeholder="Contoh: 2580"
             {...register("actionPin")}
-            className="font-mono-num h-10 w-full rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] pr-3 pl-9 text-sm tracking-widest outline-none focus:border-[var(--win-accent)]"
+            className="font-mono-num h-10 w-full rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] pr-3 pl-9 text-sm tracking-widest focus:border-[var(--win-accent)]"
           />
         </div>
         {errors.actionPin && (
@@ -175,7 +175,7 @@ function LoginForm() {
           type="text"
           autoComplete="username"
           {...register("username")}
-          className="h-10 w-full rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] px-3 text-sm outline-none focus:border-[var(--win-accent)]"
+          className="h-10 w-full rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] px-3 text-sm focus:border-[var(--win-accent)]"
         />
         {errors.username && (
           <p className="mt-1 text-xs text-[var(--win-danger)]">{errors.username.message}</p>
@@ -192,7 +192,7 @@ function LoginForm() {
             type={showPassword ? "text" : "password"}
             autoComplete="current-password"
             {...register("password")}
-            className="h-10 w-full rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] pr-10 pl-3 text-sm outline-none focus:border-[var(--win-accent)]"
+            className="h-10 w-full rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] pr-10 pl-3 text-sm focus:border-[var(--win-accent)]"
           />
           <button
             type="button"

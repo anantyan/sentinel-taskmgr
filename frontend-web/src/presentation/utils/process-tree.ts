@@ -92,7 +92,7 @@ export function buildProcessRows(params: {
     : processes;
 
   if (viewMode === "flat") {
-    const sorted = [...filtered].sort((a, b) => {
+    const sorted = filtered.toSorted((a, b) => {
       const va = getMetricForSort(
         a.name,
         a.cpu_pct,
@@ -138,7 +138,7 @@ export function buildProcessRows(params: {
     }
 
     const groupEntries = Array.from(groupsMap.entries()).map(([groupId, items]) => {
-      const sortedChildren = [...items].sort((a, b) => {
+      const sortedChildren = items.toSorted((a, b) => {
         const c = b.cpu_pct - a.cpu_pct;
         return c !== 0 ? c : b.memory_bytes - a.memory_bytes;
       });

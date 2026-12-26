@@ -617,7 +617,12 @@ export function PerformancePage() {
                 <span>Active time (60 seconds)</span>
                 <span className="font-mono-num">{primaryDisk.active_time_pct.toFixed(0)}%</span>
               </div>
-              <LiveCanvasChart values={diskSeries} color="#6CCB5F" height={200} />
+              <LiveCanvasChart
+                values={diskSeries}
+                color="#6CCB5F"
+                height={200}
+                ariaLabel={`Disk ${primaryDisk.mount_point} active time chart`}
+              />
             </div>
             <dl className="grid grid-cols-2 gap-x-6 gap-y-3 border-t border-[var(--win-border)] pt-4 text-xs sm:grid-cols-4">
               <div>
@@ -695,6 +700,7 @@ export function PerformancePage() {
                 color={primaryNetVisual.color}
                 secondaryColor={primaryNetVisual.secondaryColor}
                 height={200}
+                ariaLabel={`Network ${primaryNet.name} throughput chart`}
               />
             </div>
             <dl className="grid grid-cols-2 gap-x-6 gap-y-3 border-t border-[var(--win-border)] pt-4 text-xs sm:grid-cols-4">
@@ -754,7 +760,12 @@ export function PerformancePage() {
                 <span>GPU Engine Utilization (60 seconds)</span>
                 <span className="font-mono-num">{snapshot.gpu.utilization_pct.toFixed(0)}%</span>
               </div>
-              <LiveCanvasChart values={gpuSeries} color="#60CDFF" height={200} />
+              <LiveCanvasChart
+                values={gpuSeries}
+                color="#60CDFF"
+                height={200}
+                ariaLabel="GPU utilization chart"
+              />
             </div>
             <dl className="grid grid-cols-2 gap-x-6 gap-y-3 border-t border-[var(--win-border)] pt-4 text-xs sm:grid-cols-3">
               <div>

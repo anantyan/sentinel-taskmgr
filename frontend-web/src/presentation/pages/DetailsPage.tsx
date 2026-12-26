@@ -9,6 +9,7 @@ import {
 } from "@/application/hooks/use-win32-controls";
 import { resolveHostCapabilities } from "@/domain/entities/pc-profile.entity";
 import type { ProcessDetailItem, ProcessPriority } from "@/domain/entities/win32-control.entity";
+import { ModalDialog } from "@/presentation/components/common/ModalDialog";
 import { useAuthStore } from "@/presentation/stores/auth.store";
 import { useUiStore } from "@/presentation/stores/ui.store";
 import { formatMemoryMb } from "@/presentation/utils/telemetry-format";
@@ -106,7 +107,7 @@ export function DetailsPage() {
         )
       : items;
 
-    return [...filtered].sort((a, b) => {
+    return filtered.toSorted((a, b) => {
       let cmp = 0;
       switch (sortKey) {
         case "name":
@@ -528,101 +529,103 @@ export function DetailsPage() {
 
       {/* Processor Affinity Bitmask Modal */}
       {affinityTarget && affinityDraftMask !== null && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]">
-          <dialog
-            open
-            aria-labelledby="affinity-modal-title"
-            className="static m-0 max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-xl border border-[var(--win-border)] bg-[var(--win-surface)] p-5 sm:p-6 text-[var(--win-text-primary)] shadow-2xl"
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <h2 id="affinity-modal-title" className="text-sm font-semibold">
-                  Processor affinity — {affinityTarget.name}
-                </h2>
-                <p className="mt-0.5 text-xs text-[var(--win-text-secondary)]">
-                  Pilih logical processor yang boleh menjalankan PID {affinityTarget.pid}.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setAffinityTarget(null);
-                  setAffinityDraftMask(null);
-                }}
-                aria-label="Tutup dialog affinity"
-                className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--win-text-secondary)] hover:bg-[var(--win-surface-elevated)]"
-              >
-                <X size={16} />
-              </button>
+        <ModalDialog
+          open
+          onClose={() => {
+            setAffinityTarget(null);
+            setAffinityDraftMask(null);
+          }}
+          labelledBy="affinity-modal-title"
+          className="max-w-md"
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h2 id="affinity-modal-title" className="text-sm font-semibold">
+                Processor affinity — {affinityTarget.name}
+              </h2>
+              <p className="mt-0.5 text-xs text-[var(--win-text-secondary)]">
+                Pilih logical processor yang boleh menjalankan PID {affinityTarget.pid}.
+              </p>
             </div>
+            <button
+              type="button"
+              onClick={() => {
+                setAffinityTarget(null);
+                setAffinityDraftMask(null);
+              }}
+              aria-label="Tutup dialog affinity"
+              className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--win-text-secondary)] hover:bg-[var(--win-surface-elevated)]"
+            >
+              <X size={16} />
+            </button>
+          </div>
 
-            <div className="mt-4 space-y-3">
-              <label className="flex cursor-pointer items-center gap-2 border-b border-[var(--win-border)] pb-2 text-xs font-medium">
-                <input
-                  type="checkbox"
-                  checked={affinityDraftMask === affinityTarget.system_affinity_mask}
-                  onChange={(e) => {
-                    if (e.target.checked) {
-                      setAffinityDraftMask(affinityTarget.system_affinity_mask);
-                    } else {
-                      setAffinityDraftMask(1);
-                    }
-                  }}
-                />
-                <span>&lt;All Processors&gt; ({coreCount} logical processors)</span>
-              </label>
+          <div className="mt-4 space-y-3">
+            <label className="flex cursor-pointer items-center gap-2 border-b border-[var(--win-border)] pb-2 text-xs font-medium">
+              <input
+                type="checkbox"
+                checked={affinityDraftMask === affinityTarget.system_affinity_mask}
+                onChange={(e) => {
+                  if (e.target.checked) {
+                    setAffinityDraftMask(affinityTarget.system_affinity_mask);
+                  } else {
+                    setAffinityDraftMask(1);
+                  }
+                }}
+              />
+              <span>&lt;All Processors&gt; ({coreCount} logical processors)</span>
+            </label>
 
-              <div className="grid grid-cols-3 gap-2">
-                {coreToggleItems.map((core) => {
-                  const checked = (affinityDraftMask & core.bitMask) !== 0;
-                  return (
-                    <label
-                      key={core.key}
-                      className="flex cursor-pointer items-center gap-2 rounded border border-[var(--win-border)] bg-[var(--win-surface-subtle)] px-2.5 py-1.5 text-xs"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={(e) => {
-                          if (e.target.checked) {
-                            setAffinityDraftMask(affinityDraftMask | core.bitMask);
-                          } else {
-                            const next = affinityDraftMask & ~core.bitMask;
-                            if (next !== 0) {
-                              setAffinityDraftMask(next);
-                            }
+            <div className="grid grid-cols-3 gap-2">
+              {coreToggleItems.map((core) => {
+                const checked = (affinityDraftMask & core.bitMask) !== 0;
+                return (
+                  <label
+                    key={core.key}
+                    className="flex cursor-pointer items-center gap-2 rounded border border-[var(--win-border)] bg-[var(--win-surface-subtle)] px-2.5 py-1.5 text-xs"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(e) => {
+                        if (e.target.checked) {
+                          setAffinityDraftMask(affinityDraftMask | core.bitMask);
+                        } else {
+                          const next = affinityDraftMask & ~core.bitMask;
+                          if (next !== 0) {
+                            setAffinityDraftMask(next);
                           }
-                        }}
-                      />
-                      <span className="font-mono-num">CPU {core.index}</span>
-                    </label>
-                  );
-                })}
-              </div>
+                        }
+                      }}
+                    />
+                    <span className="font-mono-num">CPU {core.index}</span>
+                  </label>
+                );
+              })}
             </div>
+          </div>
 
-            <div className="mt-5 flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setAffinityTarget(null);
-                  setAffinityDraftMask(null);
-                }}
-                className="h-9 rounded-md border border-[var(--win-border)] px-3.5 text-xs font-medium hover:bg-[var(--win-surface-elevated)]"
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                disabled={affinityMutation.isPending || affinityDraftMask === 0}
-                onClick={() => void saveAffinityMask()}
-                className="h-9 rounded-md bg-[var(--win-accent)] px-4 text-xs font-semibold text-[var(--win-accent-fg)] hover:bg-[var(--win-accent-hover)] disabled:opacity-60"
-              >
-                {affinityMutation.isPending ? "Menyimpan..." : "Terapkan Affinity"}
-              </button>
-            </div>
-          </dialog>
-        </div>
+          <div className="mt-5 flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setAffinityTarget(null);
+                setAffinityDraftMask(null);
+              }}
+              className="h-9 rounded-md border border-[var(--win-border)] px-3.5 text-xs font-medium hover:bg-[var(--win-surface-elevated)]"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              disabled={affinityMutation.isPending || affinityDraftMask === 0}
+              onClick={() => void saveAffinityMask()}
+              className="h-9 rounded-md bg-[var(--win-accent)] px-4 text-xs font-semibold text-[var(--win-accent-fg)] hover:bg-[var(--win-accent-hover)] disabled:opacity-60"
+            >
+              {affinityMutation.isPending ? "Menyimpan..." : "Terapkan Affinity"}
+            </button>
+          </div>
+        </ModalDialog>
       )}
     </div>
   );

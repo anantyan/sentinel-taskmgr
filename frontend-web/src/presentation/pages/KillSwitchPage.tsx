@@ -334,7 +334,7 @@ export function KillSwitchPage() {
                   type="text"
                   placeholder="Contoh: Blender CPU Guard"
                   {...ruleForm.register("name")}
-                  className="h-9 w-full rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] px-2.5 text-xs outline-none focus:border-[var(--win-accent)]"
+                  className="h-9 w-full rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] px-2.5 text-xs focus:border-[var(--win-accent)]"
                 />
                 {ruleForm.formState.errors.name && (
                   <p className="mt-1 text-[11px] text-[var(--win-danger)]">
@@ -474,12 +474,14 @@ export function KillSwitchPage() {
             >
               <input
                 type="text"
+                aria-label="Nama proses untuk whitelist"
                 placeholder="Nama proses (cth: Code.exe)"
                 {...wlForm.register("process_name")}
                 className="h-9 min-w-[160px] flex-1 rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] px-2.5 text-xs"
               />
               <input
                 type="text"
+                aria-label="Alasan whitelist"
                 placeholder="Alasan (opsional)"
                 {...wlForm.register("reason")}
                 className="h-9 min-w-[120px] flex-1 rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] px-2.5 text-xs"

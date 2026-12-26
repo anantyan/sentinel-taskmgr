@@ -27,14 +27,30 @@ export default defineConfig({
     sourcemap: false,
     rollupOptions: {
       output: {
-        manualChunks: {
-          "react-core": ["react", "react-dom"],
-          "tanstack-suite": [
-            "@tanstack/react-query",
-            "@tanstack/react-router",
-            "@tanstack/react-virtual",
-          ],
-          "state-and-validation": ["zustand", "axios", "zod", "react-hook-form"],
+        manualChunks(id) {
+          if (!id.includes("node_modules")) return undefined;
+          if (id.includes("@phosphor-icons")) return "phosphor-icons";
+          if (id.includes("@tanstack")) return "tanstack-suite";
+          if (
+            id.includes("zustand") ||
+            id.includes("axios") ||
+            id.includes("zod") ||
+            id.includes("react-hook-form") ||
+            id.includes("@hookform")
+          ) {
+            return "state-and-validation";
+          }
+          if (
+            id.includes("/react/") ||
+            id.includes("\\react\\") ||
+            id.includes("/react-dom/") ||
+            id.includes("\\react-dom\\") ||
+            id.includes("/scheduler/") ||
+            id.includes("\\scheduler\\")
+          ) {
+            return "react-vendor";
+          }
+          return undefined;
         },
       },
     },

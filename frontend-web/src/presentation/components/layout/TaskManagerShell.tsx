@@ -175,6 +175,12 @@ export function TaskManagerShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="flex min-h-[100dvh] flex-col bg-[var(--win-bg)] text-[var(--win-text-primary)]">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[100] focus:rounded-md focus:bg-[var(--win-accent)] focus:px-3 focus:py-2 focus:text-xs focus:font-semibold focus:text-[var(--win-accent-fg)]"
+      >
+        Skip to main content
+      </a>
       {/* Top Windows 11 Title & Command Bar */}
       <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-[var(--win-border)] bg-[var(--win-surface)] px-3.5 md:gap-3 md:px-5">
         {/* Left: Hamburger + App Brand */}
@@ -222,7 +228,7 @@ export function TaskManagerShell({ children }: { children: ReactNode }) {
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Type a name, publisher, or PID to search"
               aria-label="Search processes, services, or details"
-              className="h-8 w-full rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] pr-3 pl-9 text-xs text-[var(--win-text-primary)] placeholder:text-[var(--win-text-secondary)] focus:border-[var(--win-accent)] focus:outline-none"
+              className="h-8 w-full rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] pr-3 pl-9 text-xs text-[var(--win-text-primary)] placeholder:text-[var(--win-text-secondary)] focus:border-[var(--win-accent)]"
             />
           </label>
         </div>
@@ -249,7 +255,7 @@ export function TaskManagerShell({ children }: { children: ReactNode }) {
               aria-label="Active remote PC profile"
               value={activeProfile.id}
               onChange={(e) => setActivePcId(e.target.value)}
-              className="h-8 max-w-[125px] cursor-pointer truncate rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] pr-6 pl-7 text-xs font-medium text-[var(--win-text-primary)] focus:border-[var(--win-accent)] focus:outline-none sm:max-w-[200px]"
+              className="h-8 max-w-[125px] cursor-pointer truncate rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] pr-6 pl-7 text-xs font-medium text-[var(--win-text-primary)] focus:border-[var(--win-accent)] sm:max-w-[200px]"
             >
               {profiles.length > 0 ? (
                 profiles.map((p) => (
@@ -365,7 +371,8 @@ export function TaskManagerShell({ children }: { children: ReactNode }) {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Cari nama proses, PID, atau service..."
-              className="h-10 w-full rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] pr-9 pl-9 text-xs text-[var(--win-text-primary)] focus:border-[var(--win-accent)] focus:outline-none"
+              aria-label="Search processes, services, or details"
+              className="h-10 w-full rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] pr-9 pl-9 text-xs text-[var(--win-text-primary)] focus:border-[var(--win-accent)]"
             />
             <button
               type="button"
@@ -451,7 +458,11 @@ export function TaskManagerShell({ children }: { children: ReactNode }) {
           </div>
         </aside>
 
-        <main className="min-w-0 flex-1 overflow-x-clip px-3.5 py-4 pb-24 md:px-6 md:py-5 md:pb-6">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="min-w-0 flex-1 overflow-x-clip px-3.5 py-4 pb-24 md:px-6 md:py-5 md:pb-6"
+        >
           {recentAlerts.length > 0 && (
             <div className="mb-3 space-y-1.5">
               {recentAlerts.slice(0, 2).map((alert) => (
@@ -533,6 +544,7 @@ export function TaskManagerShell({ children }: { children: ReactNode }) {
               <button
                 type="button"
                 onClick={() => setMobileMoreOpen(false)}
+                aria-label="Tutup menu modul"
                 className="flex h-9 w-9 items-center justify-center rounded-md text-[var(--win-text-secondary)]"
               >
                 <X size={18} />

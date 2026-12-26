@@ -21,6 +21,7 @@ import {
   changePinSchema,
   pcProfileSchema,
 } from "@/domain/schemas/settings.schema";
+import { ModalDialog } from "@/presentation/components/common/ModalDialog";
 import { useActionUnlockState, useAuthStore } from "@/presentation/stores/auth.store";
 import { type ThemeMode, type UpdateSpeed, useUiStore } from "@/presentation/stores/ui.store";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -688,225 +689,221 @@ export function SettingsPage() {
       </div>
 
       {/* Add / Edit Remote PC Dialog */}
-      {formOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-[2px]">
-          <dialog
-            open
-            aria-labelledby="pc-modal-title"
-            className="static m-0 max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-xl border border-[var(--win-border)] bg-[var(--win-surface)] p-5 sm:p-6 text-[var(--win-text-primary)] shadow-2xl"
+      <ModalDialog
+        open={formOpen}
+        onClose={() => setFormOpen(false)}
+        labelledBy="pc-modal-title"
+        className="max-w-md"
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h2 id="pc-modal-title" className="text-sm font-bold">
+              {editingProfile
+                ? `Edit PC Profile — ${editingProfile.name}`
+                : "Tambah Remote PC Target"}
+            </h2>
+            <p className="mt-0.5 text-xs text-[var(--win-text-secondary)]">
+              Token dienkripsi AES-256-GCM + AAD di SQLite sebelum disimpan.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFormOpen(false)}
+            aria-label="Tutup form profile"
+            className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--win-text-secondary)] hover:bg-[var(--win-surface-elevated)]"
           >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2 id="pc-modal-title" className="text-sm font-bold">
-                  {editingProfile
-                    ? `Edit PC Profile — ${editingProfile.name}`
-                    : "Tambah Remote PC Target"}
-                </h2>
-                <p className="mt-0.5 text-xs text-[var(--win-text-secondary)]">
-                  Token dienkripsi AES-256-GCM + AAD di SQLite sebelum disimpan.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setFormOpen(false)}
-                aria-label="Tutup form profile"
-                className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--win-text-secondary)] hover:bg-[var(--win-surface-elevated)]"
-              >
-                <X size={16} />
-              </button>
-            </div>
-
-            <form onSubmit={profileForm.handleSubmit(onSaveProfile)} className="mt-4 space-y-3.5">
-              <div>
-                <label htmlFor="pc-name" className="mb-1 block text-xs font-medium">
-                  Nama PC Target
-                </label>
-                <input
-                  id="pc-name"
-                  type="text"
-                  placeholder="Contoh: PC Studio / Laptop Kantor"
-                  {...profileForm.register("name")}
-                  className="h-9 w-full rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] px-3 text-xs outline-none focus:border-[var(--win-accent)]"
-                />
-                {profileForm.formState.errors.name && (
-                  <p className="mt-1 text-[11px] text-[var(--win-danger)]">
-                    {profileForm.formState.errors.name.message}
-                  </p>
-                )}
-              </div>
-
-              {editingProfile?.id !== "local" && (
-                <div>
-                  <label htmlFor="pc-mode" className="mb-1 block text-xs font-medium">
-                    Mode Koneksi
-                  </label>
-                  <select
-                    id="pc-mode"
-                    {...profileForm.register("mode")}
-                    className="h-9 w-full rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] px-2.5 text-xs"
-                  >
-                    <option value="reverse">Reverse WebSocket Agent (NAT-safe outbound)</option>
-                    <option value="direct">Direct Pull Proxy (LAN / Tailscale HTTP/HTTPS)</option>
-                  </select>
-                </div>
-              )}
-
-              {watchedMode === "direct" && editingProfile?.id !== "local" && (
-                <div>
-                  <label htmlFor="pc-endpoint" className="mb-1 block text-xs font-medium">
-                    Endpoint URL
-                  </label>
-                  <input
-                    id="pc-endpoint"
-                    type="url"
-                    placeholder="http://100.x.y.z:9470"
-                    {...profileForm.register("endpoint_url")}
-                    className="font-mono-num h-9 w-full rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] px-3 text-xs outline-none focus:border-[var(--win-accent)]"
-                  />
-                  {profileForm.formState.errors.endpoint_url && (
-                    <p className="mt-1 text-[11px] text-[var(--win-danger)]">
-                      {profileForm.formState.errors.endpoint_url.message}
-                    </p>
-                  )}
-                </div>
-              )}
-
-              {editingProfile?.id !== "local" && (
-                <div>
-                  <label htmlFor="pc-token" className="mb-1 block text-xs font-medium">
-                    {watchedMode === "reverse"
-                      ? "Agent Token (opsional — kosongkan untuk auto-generate CSPRNG)"
-                      : "Remote Bearer / Agent Token"}
-                  </label>
-                  <input
-                    id="pc-token"
-                    type="password"
-                    placeholder={
-                      editingProfile?.has_token ? "Biarkan kosong untuk pertahankan token lama" : ""
-                    }
-                    {...profileForm.register("token")}
-                    className="font-mono-num h-9 w-full rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] px-3 text-xs outline-none focus:border-[var(--win-accent)]"
-                  />
-                </div>
-              )}
-
-              <div>
-                <label htmlFor="pc-rustdesk" className="mb-1 block text-xs font-medium">
-                  RustDesk ID (opsional — untuk Remote Desktop GUI)
-                </label>
-                <input
-                  id="pc-rustdesk"
-                  type="text"
-                  placeholder="Contoh: 123 456 789"
-                  {...profileForm.register("rustdesk_id")}
-                  className="font-mono-num h-9 w-full rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] px-3 text-xs outline-none focus:border-[var(--win-accent)]"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setFormOpen(false)}
-                  className="h-9 rounded-md border border-[var(--win-border)] px-3.5 text-xs font-medium hover:bg-[var(--win-surface-elevated)]"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={createProfile.isPending || updateProfile.isPending}
-                  className="h-9 rounded-md bg-[var(--win-accent)] px-4 text-xs font-semibold text-[var(--win-accent-fg)] hover:bg-[var(--win-accent-hover)] disabled:opacity-60"
-                >
-                  {createProfile.isPending || updateProfile.isPending
-                    ? "Menyimpan..."
-                    : editingProfile
-                      ? "Simpan Perubahan"
-                      : "Simpan Profile"}
-                </button>
-              </div>
-            </form>
-          </dialog>
+            <X size={16} />
+          </button>
         </div>
-      )}
+
+        <form onSubmit={profileForm.handleSubmit(onSaveProfile)} className="mt-4 space-y-3.5">
+          <div>
+            <label htmlFor="pc-name" className="mb-1 block text-xs font-medium">
+              Nama PC Target
+            </label>
+            <input
+              id="pc-name"
+              type="text"
+              placeholder="Contoh: PC Studio / Laptop Kantor"
+              {...profileForm.register("name")}
+              className="h-9 w-full rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] px-3 text-xs focus:border-[var(--win-accent)]"
+            />
+            {profileForm.formState.errors.name && (
+              <p className="mt-1 text-[11px] text-[var(--win-danger)]">
+                {profileForm.formState.errors.name.message}
+              </p>
+            )}
+          </div>
+
+          {editingProfile?.id !== "local" && (
+            <div>
+              <label htmlFor="pc-mode" className="mb-1 block text-xs font-medium">
+                Mode Koneksi
+              </label>
+              <select
+                id="pc-mode"
+                {...profileForm.register("mode")}
+                className="h-9 w-full rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] px-2.5 text-xs"
+              >
+                <option value="reverse">Reverse WebSocket Agent (NAT-safe outbound)</option>
+                <option value="direct">Direct Pull Proxy (LAN / Tailscale HTTP/HTTPS)</option>
+              </select>
+            </div>
+          )}
+
+          {watchedMode === "direct" && editingProfile?.id !== "local" && (
+            <div>
+              <label htmlFor="pc-endpoint" className="mb-1 block text-xs font-medium">
+                Endpoint URL
+              </label>
+              <input
+                id="pc-endpoint"
+                type="url"
+                placeholder="http://100.x.y.z:9470"
+                {...profileForm.register("endpoint_url")}
+                className="font-mono-num h-9 w-full rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] px-3 text-xs focus:border-[var(--win-accent)]"
+              />
+              {profileForm.formState.errors.endpoint_url && (
+                <p className="mt-1 text-[11px] text-[var(--win-danger)]">
+                  {profileForm.formState.errors.endpoint_url.message}
+                </p>
+              )}
+            </div>
+          )}
+
+          {editingProfile?.id !== "local" && (
+            <div>
+              <label htmlFor="pc-token" className="mb-1 block text-xs font-medium">
+                {watchedMode === "reverse"
+                  ? "Agent Token (opsional — kosongkan untuk auto-generate CSPRNG)"
+                  : "Remote Bearer / Agent Token"}
+              </label>
+              <input
+                id="pc-token"
+                type="password"
+                placeholder={
+                  editingProfile?.has_token ? "Biarkan kosong untuk pertahankan token lama" : ""
+                }
+                {...profileForm.register("token")}
+                className="font-mono-num h-9 w-full rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] px-3 text-xs focus:border-[var(--win-accent)]"
+              />
+            </div>
+          )}
+
+          <div>
+            <label htmlFor="pc-rustdesk" className="mb-1 block text-xs font-medium">
+              RustDesk ID (opsional — untuk Remote Desktop GUI)
+            </label>
+            <input
+              id="pc-rustdesk"
+              type="text"
+              placeholder="Contoh: 123 456 789"
+              {...profileForm.register("rustdesk_id")}
+              className="font-mono-num h-9 w-full rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] px-3 text-xs focus:border-[var(--win-accent)]"
+            />
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setFormOpen(false)}
+              className="h-9 rounded-md border border-[var(--win-border)] px-3.5 text-xs font-medium hover:bg-[var(--win-surface-elevated)]"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={createProfile.isPending || updateProfile.isPending}
+              className="h-9 rounded-md bg-[var(--win-accent)] px-4 text-xs font-semibold text-[var(--win-accent-fg)] hover:bg-[var(--win-accent-hover)] disabled:opacity-60"
+            >
+              {createProfile.isPending || updateProfile.isPending
+                ? "Menyimpan..."
+                : editingProfile
+                  ? "Simpan Perubahan"
+                  : "Simpan Profile"}
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
 
       {/* Enrollment Token & Agent CLI Modal */}
       {tokenDialogData && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-[2px]">
-          <dialog
-            open
-            aria-labelledby="agent-cli-modal-title"
-            className="static m-0 max-h-[90dvh] w-full max-w-lg overflow-y-auto rounded-xl border border-[var(--win-border)] bg-[var(--win-surface)] p-5 sm:p-6 text-[var(--win-text-primary)] shadow-2xl"
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <h2 id="agent-cli-modal-title" className="text-sm font-bold">
-                  Reverse WebSocket Agent Enrollment
-                </h2>
-                <p className="mt-0.5 text-xs text-[var(--win-text-secondary)]">
-                  Jalankan perintah berikut di PC Windows target (ganti IP hub dengan IP Tailscale /
-                  LAN PC ini).
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setTokenDialogData(null)}
-                aria-label="Tutup dialog enrollment token"
-                className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--win-text-secondary)] hover:bg-[var(--win-surface-elevated)]"
-              >
-                <X size={16} />
-              </button>
+        <ModalDialog
+          open
+          onClose={() => setTokenDialogData(null)}
+          labelledBy="agent-cli-modal-title"
+          className="max-w-lg"
+        >
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 id="agent-cli-modal-title" className="text-sm font-bold">
+                Reverse WebSocket Agent Enrollment
+              </h2>
+              <p className="mt-0.5 text-xs text-[var(--win-text-secondary)]">
+                Jalankan perintah berikut di PC Windows target (ganti IP hub dengan IP Tailscale /
+                LAN PC ini).
+              </p>
             </div>
+            <button
+              type="button"
+              onClick={() => setTokenDialogData(null)}
+              aria-label="Tutup dialog enrollment token"
+              className="flex h-8 w-8 items-center justify-center rounded-md text-[var(--win-text-secondary)] hover:bg-[var(--win-surface-elevated)]"
+            >
+              <X size={16} />
+            </button>
+          </div>
 
-            <div className="mt-4 space-y-3 text-xs">
-              <div>
-                <span className="mb-1 block font-medium text-[var(--win-text-secondary)]">
-                  Agent Token (tampil 1x)
-                </span>
-                <div className="flex items-center gap-2 rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] p-2.5">
-                  <code className="font-mono-num flex-1 break-all text-[11px]">
-                    {tokenDialogData.token}
-                  </code>
-                  <button
-                    type="button"
-                    onClick={() => void copyText(tokenDialogData.token, "Agent Token")}
-                    className="flex h-7 shrink-0 items-center gap-1 rounded border border-[var(--win-border)] px-2 text-[11px] hover:bg-[var(--win-surface-elevated)]"
-                  >
-                    <Copy size={13} />
-                    <span>Copy</span>
-                  </button>
-                </div>
-              </div>
-
-              <div>
-                <span className="mb-1 block font-medium text-[var(--win-text-secondary)]">
-                  Perintah CLI Windows Agent
-                </span>
-                <div className="flex items-start gap-2 rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] p-2.5">
-                  <code className="font-mono-num flex-1 break-all text-[11px]">
-                    {tokenDialogData.reverse_command}
-                  </code>
-                  <button
-                    type="button"
-                    onClick={() => void copyText(tokenDialogData.reverse_command, "Perintah CLI")}
-                    className="flex h-7 shrink-0 items-center gap-1 rounded border border-[var(--win-border)] px-2 text-[11px] hover:bg-[var(--win-surface-elevated)]"
-                  >
-                    <Copy size={13} />
-                    <span>Copy</span>
-                  </button>
-                </div>
+          <div className="mt-4 space-y-3 text-xs">
+            <div>
+              <span className="mb-1 block font-medium text-[var(--win-text-secondary)]">
+                Agent Token (tampil 1x)
+              </span>
+              <div className="flex items-center gap-2 rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] p-2.5">
+                <code className="font-mono-num flex-1 break-all text-[11px]">
+                  {tokenDialogData.token}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => void copyText(tokenDialogData.token, "Agent Token")}
+                  className="flex h-7 shrink-0 items-center gap-1 rounded border border-[var(--win-border)] px-2 text-[11px] hover:bg-[var(--win-surface-elevated)]"
+                >
+                  <Copy size={13} />
+                  <span>Copy</span>
+                </button>
               </div>
             </div>
 
-            <div className="mt-5 flex justify-end">
-              <button
-                type="button"
-                onClick={() => setTokenDialogData(null)}
-                className="h-9 rounded-md bg-[var(--win-accent)] px-4 text-xs font-semibold text-[var(--win-accent-fg)]"
-              >
-                Selesai
-              </button>
+            <div>
+              <span className="mb-1 block font-medium text-[var(--win-text-secondary)]">
+                Perintah CLI Windows Agent
+              </span>
+              <div className="flex items-start gap-2 rounded-md border border-[var(--win-border)] bg-[var(--win-surface-subtle)] p-2.5">
+                <code className="font-mono-num flex-1 break-all text-[11px]">
+                  {tokenDialogData.reverse_command}
+                </code>
+                <button
+                  type="button"
+                  onClick={() => void copyText(tokenDialogData.reverse_command, "Perintah CLI")}
+                  className="flex h-7 shrink-0 items-center gap-1 rounded border border-[var(--win-border)] px-2 text-[11px] hover:bg-[var(--win-surface-elevated)]"
+                >
+                  <Copy size={13} />
+                  <span>Copy</span>
+                </button>
+              </div>
             </div>
-          </dialog>
-        </div>
+          </div>
+
+          <div className="mt-5 flex justify-end">
+            <button
+              type="button"
+              onClick={() => setTokenDialogData(null)}
+              className="h-9 rounded-md bg-[var(--win-accent)] px-4 text-xs font-semibold text-[var(--win-accent-fg)]"
+            >
+              Selesai
+            </button>
+          </div>
+        </ModalDialog>
       )}
     </div>
   );

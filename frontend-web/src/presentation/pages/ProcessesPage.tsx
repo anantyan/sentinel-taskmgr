@@ -2,6 +2,7 @@ import { useSystemOverviewQuery } from "@/application/hooks/use-system";
 import { useTerminateProcessMutation } from "@/application/hooks/use-telemetry-stream";
 import { resolveHostCapabilities } from "@/domain/entities/pc-profile.entity";
 import type { ProcessItem } from "@/domain/entities/telemetry.entity";
+import { ModalDialog } from "@/presentation/components/common/ModalDialog";
 import { useAuthStore } from "@/presentation/stores/auth.store";
 import { useLatestTelemetry, useTelemetryStatus } from "@/presentation/stores/telemetry.store";
 import { type UpdateSpeed, useUiStore } from "@/presentation/stores/ui.store";
@@ -212,7 +213,7 @@ export function ProcessesPage() {
             aria-label="Update speed"
             value={updateSpeed}
             onChange={(e) => setUpdateSpeed(e.target.value as UpdateSpeed)}
-            className="h-8 rounded-md border border-[var(--win-border)] bg-[var(--win-surface)] px-2 text-xs text-[var(--win-text-primary)] focus:border-[var(--win-accent)] focus:outline-none"
+            className="h-8 rounded-md border border-[var(--win-border)] bg-[var(--win-surface)] px-2 text-xs text-[var(--win-text-primary)] focus:border-[var(--win-accent)]"
           >
             <option value="high">Speed: High (0.5s)</option>
             <option value="normal">Speed: Normal (1s)</option>
@@ -619,62 +620,61 @@ export function ProcessesPage() {
 
       {/* Confirmation Dialog for End Task / End Tree */}
       {pendingKill && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]">
-          <dialog
-            open
-            aria-labelledby="kill-confirm-title"
-            className="static m-0 max-h-[90dvh] w-full max-w-sm overflow-y-auto rounded-xl border border-[var(--win-border)] bg-[var(--win-surface)] p-5 sm:p-6 text-[var(--win-text-primary)] shadow-2xl"
-          >
-            <div className="flex items-start gap-3">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-[var(--win-danger-bg)] text-[var(--win-danger)]">
-                <ShieldWarning size={20} weight="fill" />
-              </div>
-              <div>
-                <h2 id="kill-confirm-title" className="text-sm font-semibold">
-                  {pendingKill.tree
-                    ? "Akhiri Process Tree?"
-                    : pendingKill.signal === "term"
-                      ? "Hentikan Proses (SIGTERM)?"
-                      : pendingKill.signal === "kill"
-                        ? "Paksa Hentikan Proses (SIGKILL)?"
-                        : "Akhiri Proses?"}
-                </h2>
-                <p className="mt-1 text-xs text-[var(--win-text-secondary)]">
-                  Target: <strong>{pendingKill.process.name}</strong> (PID{" "}
-                  <span className="font-mono-num">{pendingKill.process.pid}</span>) · CPU{" "}
-                  {pendingKill.process.cpu_pct.toFixed(1)}% · RAM{" "}
-                  {formatMemoryMb(pendingKill.process.memory_bytes)}
-                </p>
-              </div>
+        <ModalDialog
+          open
+          onClose={() => setPendingKill(null)}
+          labelledBy="kill-confirm-title"
+          className="max-w-sm"
+        >
+          <div className="flex items-start gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md bg-[var(--win-danger-bg)] text-[var(--win-danger)]">
+              <ShieldWarning size={20} weight="fill" />
             </div>
+            <div>
+              <h2 id="kill-confirm-title" className="text-sm font-semibold">
+                {pendingKill.tree
+                  ? "Akhiri Process Tree?"
+                  : pendingKill.signal === "term"
+                    ? "Hentikan Proses (SIGTERM)?"
+                    : pendingKill.signal === "kill"
+                      ? "Paksa Hentikan Proses (SIGKILL)?"
+                      : "Akhiri Proses?"}
+              </h2>
+              <p className="mt-1 text-xs text-[var(--win-text-secondary)]">
+                Target: <strong>{pendingKill.process.name}</strong> (PID{" "}
+                <span className="font-mono-num">{pendingKill.process.pid}</span>) · CPU{" "}
+                {pendingKill.process.cpu_pct.toFixed(1)}% · RAM{" "}
+                {formatMemoryMb(pendingKill.process.memory_bytes)}
+              </p>
+            </div>
+          </div>
 
-            <div className="mt-5 flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setPendingKill(null)}
-                className="h-9 rounded-md border border-[var(--win-border)] px-3.5 text-xs font-medium hover:bg-[var(--win-surface-elevated)]"
-              >
-                Batal
-              </button>
-              <button
-                type="button"
-                disabled={terminateMutation.isPending}
-                onClick={confirmKill}
-                className="h-9 rounded-md bg-[#c42b1c] px-3.5 text-xs font-semibold text-white hover:bg-[#a92417] disabled:opacity-60"
-              >
-                {terminateMutation.isPending
-                  ? "Menghentikan..."
-                  : pendingKill.tree
-                    ? "End Process Tree"
-                    : pendingKill.signal === "term"
-                      ? "Stop (SIGTERM)"
-                      : pendingKill.signal === "kill"
-                        ? "Force Kill (SIGKILL)"
-                        : "End Task"}
-              </button>
-            </div>
-          </dialog>
-        </div>
+          <div className="mt-5 flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setPendingKill(null)}
+              className="h-9 rounded-md border border-[var(--win-border)] px-3.5 text-xs font-medium hover:bg-[var(--win-surface-elevated)]"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              disabled={terminateMutation.isPending}
+              onClick={confirmKill}
+              className="h-9 rounded-md bg-[#c42b1c] px-3.5 text-xs font-semibold text-white hover:bg-[#a92417] disabled:opacity-60"
+            >
+              {terminateMutation.isPending
+                ? "Menghentikan..."
+                : pendingKill.tree
+                  ? "End Process Tree"
+                  : pendingKill.signal === "term"
+                    ? "Stop (SIGTERM)"
+                    : pendingKill.signal === "kill"
+                      ? "Force Kill (SIGKILL)"
+                      : "End Task"}
+            </button>
+          </div>
+        </ModalDialog>
       )}
     </div>
   );
